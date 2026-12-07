@@ -33,3 +33,4 @@
   - 連續畫面（手一邊移動一邊轉）：握棍子的 12 段全部都能鎖定，其中 10 段杖尖中位誤差約棍長的 3%；沒拿棍子的 12 段只有 1 段短暫誤鎖（7 幀）。
   - 用假鏡頭開啟遊戲，手部辨識模型能正常載入，沒有錯誤。
   - 推上 GitHub 並開啟 GitHub Pages，倉庫 Website 欄位與上面的「🎮 立即遊玩」都填入 https://thortsui.github.io/Every-Thing-Is-Magic-Wand/
+- 2026-12-08：確認線上連結。https://thortsui.github.io/Every-Thing-Is-Magic-Wand/ 能打開（HTTP 200，版本 V0.1.0），`sw.js`、`manifest.webmanifest`、圖示也都是 200；用假鏡頭開線上版，手部辨識模型能載入、沒有錯誤。倉庫 Website 欄位已填入同一個網址。
