@@ -24,6 +24,26 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
 .chip.on{background:#ffd98a40;border-color:#ffd98a}
 #ver{position:fixed;left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));font-size:12px;opacity:.6;cursor:pointer;display:flex;align-items:center;gap:4px;z-index:6}
 #ver svg{width:12px;height:12px}
+#start .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.btn.sm{font-size:16px;padding:10px 20px}
+#spell{position:fixed;left:0;right:0;top:16%;text-align:center;pointer-events:none;opacity:0;z-index:4;--c:#ffd98a}
+#spell .nm{font-family:"Palatino Linotype","Book Antiqua",Georgia,serif;font-style:italic;font-size:clamp(40px,11vw,88px);letter-spacing:.06em;color:#fff;text-shadow:0 0 10px var(--c),0 0 28px var(--c),0 0 60px var(--c)}
+#spell .zh{margin-top:4px;font-size:clamp(16px,4.2vw,24px);color:#fff;text-shadow:0 0 10px var(--c),0 0 20px var(--c)}
+#spell.small .nm{font-size:clamp(22px,6vw,34px);font-style:normal;font-family:inherit}
+#spell.show{animation:spellIn 2.1s ease-out forwards}
+#spell.small.show{animation-duration:1.2s}
+@keyframes spellIn{0%{opacity:0;transform:scale(1.35);filter:blur(6px)}12%{opacity:1;transform:scale(1);filter:blur(0)}72%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(-14px)}}
+#book{position:fixed;inset:0;background:#0d0818e6;z-index:8;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+#book[hidden]{display:none}
+#book .panel{max-width:640px;width:100%;max-height:100%;overflow:auto;background:#1c1230;border:1px solid #ffd98a66;border-radius:18px;padding:18px 18px 22px;box-sizing:border-box;box-shadow:0 0 40px #ffb44a33;text-align:center}
+#book h2{margin:0 0 4px;color:#ffd98a;letter-spacing:.2em}
+#book .tip{font-size:14px;opacity:.8;margin:6px 0 12px;line-height:1.6}
+#bookList{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.sp{background:#ffffff0d;border-radius:12px;padding:10px 8px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.sp svg{width:76px;height:76px}
+.sp .n{font-family:"Palatino Linotype","Book Antiqua",Georgia,serif;font-style:italic;font-size:21px}
+.sp .z{font-size:15px}
+.sp .d{font-size:12.5px;opacity:.75;line-height:1.5}
 </style>
 </head>
 <body>
@@ -36,19 +56,27 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
     <li>拿一支筆、筷子、湯匙，或任何直直的東西握在手裡</li>
     <li>讓整隻手和棍子都進到鏡頭畫面</li>
     <li>揮動它，杖尖劃過的半空中會留下發亮的痕跡</li>
+    <li>畫出圓圈、三角形、閃電、螺旋……就會施放不同的咒語</li>
   </ul>
   <button class="btn" id="go">開始（開啟鏡頭）</button>
+  <div class="row"><button class="btn sm" id="practice">用手指／滑鼠練習</button><button class="btn sm" id="book1">咒語書</button></div>
   <div id="msg"></div>
 </div>
 <div id="status"></div>
+<div id="spell"><div class="nm"></div><div class="zh"></div></div>
+<div id="book" hidden><div class="panel"><h2>咒語書</h2>
+  <p class="tip">揮杖前先停一下，畫完一個形狀再停一下（約半秒），咒語就會放出來。<br>用手指／滑鼠畫的話，放開就放咒語。綠點是建議的起點，從哪裡開始、往哪個方向畫都可以。</p>
+  <div id="bookList"></div><button class="btn sm" id="bookClose">關閉</button></div></div>
 <div id="tools">
+  <button class="chip" id="bBook">咒語書</button>
+  <button class="chip on" id="bSound">音效</button>
   <button class="chip" id="bFinger" title="找不到棍子時，用食指指尖當杖尖">食指代替</button>
   <button class="chip" id="bDebug" title="顯示找到的棍子">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.1.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.2.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.1.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.2.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -280,7 +308,7 @@ const SPR = document.createElement('canvas'); SPR.width = SPR.height = 64;
   gr.addColorStop(0, 'rgba(255,255,245,1)'); gr.addColorStop(0.18, 'rgba(255,236,170,0.9)'); gr.addColorStop(0.45, 'rgba(255,170,70,0.35)'); gr.addColorStop(1, 'rgba(255,140,40,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
 
-function addTip(x, y, now) {
+function addTip(x, y, now, src) {
   let sp = 0;
   if (lastTip) { const d = Math.hypot(x - lastTip.x, y - lastTip.y), dt = now - lastTip.t;
     if (dt > 0.25 || d > Math.max(W, H) * 0.35) { strokeId++; fx.x = fy.x = null; }
@@ -290,6 +318,7 @@ function addTip(x, y, now) {
   if (!prev || prev.s !== strokeId || Math.hypot(x - prev.x, y - prev.y) > 1.5 * DPR)
     trail.push({ x, y, t: now, s: strokeId, vx: (Math.random() - 0.5) * 10 * DPR, vy: -(5 + Math.random() * 8) * DPR, ph: Math.random() * 6.28 });
   lastTip = { x, y, t: now };
+  gestureFeed(x, y, now, src);
   const n = Math.min(5, Math.floor(sp / (350 * DPR)) + (Math.random() < 0.5 ? 1 : 0));
   for (let k = 0; k < n; k++) spark(x, y, 1);
 }
@@ -309,13 +338,14 @@ function drawTrail(now, dt) {
   const n = trail.length;
   const isStart = j => j === 0 || trail[j - 1].s !== trail[j].s, isEnd = j => j === n - 1 || trail[j + 1].s !== trail[j].s;
   const M = (a, b) => [(trail[a].x + trail[b].x) / 2, (trail[a].y + trail[b].y) / 2];
-  for (const [pw, pa, col] of PASS) {
+  for (let pi = 0; pi < PASS.length; pi++) { const [pw, pa, col] = PASS[pi];
     let k = 1;
     while (k < n) {
       if (trail[k].s !== trail[k - 1].s) { k++; continue; }
       let k1 = k; while (k1 + 1 < n && k1 - k < 3 && trail[k1 + 1].s === trail[k].s) k1++;
-      const f = Math.max(0, 1 - (now - trail[k1].t) / LIFE);
-      ctx.strokeStyle = `rgba(${col},${pa * Math.pow(f, 1.3)})`; ctx.lineWidth = pw * DPR * (0.3 + 0.7 * f);
+      const f = Math.min(1, Math.max(0, 1 - (now - trail[k1].t) / LIFE));
+      const pc = trail[k1].c, cs = !pc ? col : pi < 2 ? pc.join() : pi === 2 ? mixW(pc, 0.55) : col;
+      ctx.strokeStyle = `rgba(${cs},${pa * (pc ? 1.4 : 1) * Math.pow(f, 1.3)})`; ctx.lineWidth = pw * DPR * (0.3 + 0.7 * f) * (pc && pi < 2 ? 1.4 : 1);
       ctx.beginPath();
       const p = M(k - 1, k);
       if (isStart(k - 1)) { ctx.moveTo(trail[k - 1].x, trail[k - 1].y); ctx.lineTo(p[0], p[1]); } else ctx.moveTo(p[0], p[1]);
@@ -342,25 +372,323 @@ function drawTip(x, y, now) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
+/* ───────────── 咒語：畫出形狀 → 放出咒語 ─────────────
+   1. 記錄形狀：揮杖前先停一下、畫完再停一下（0.35 秒）就算畫完一個形狀；用手指／滑鼠畫的話，放開就算畫完。
+   2. 認形狀：直線另外判斷（頭尾距離 ÷ 路徑長很接近 1）。其他形狀用「$1 單筆畫辨識」的做法：
+      重新取樣成 64 點 → 等比例縮放 → 中心對齊，和每個範本比平均點距（允許轉 ±25°，但不轉到別的方向，
+      所以閃電、V 字不會跟倒過來的混在一起）。封閉形狀（圓、三角、方）的範本有 16 個起點 × 兩個方向，從哪裡開始畫都可以。
+   3. 放咒語：特效、音效、唸出咒語名稱。咒語名稱與特效都是原創的。 */
+const RS = 64;
+const pathLen = p => { let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; };
+function resample(p, n) {
+  const I = pathLen(p) / (n - 1); if (!(I > 0)) return null;
+  const q = p.map(a => [a[0], a[1]]), out = [[q[0][0], q[0][1]]]; let D = 0;
+  for (let i = 1; i < q.length; i++) { const d = Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]);
+    if (d > 0 && D + d >= I) { const t = (I - D) / d, nq = [q[i - 1][0] + t * (q[i][0] - q[i - 1][0]), q[i - 1][1] + t * (q[i][1] - q[i - 1][1])]; out.push(nq); q.splice(i, 0, nq); D = 0; }
+    else D += d; }
+  while (out.length < n) out.push([q[q.length - 1][0], q[q.length - 1][1]]);
+  return out.slice(0, n);
+}
+function bbox(p) { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const [x, y] of p) { if (x < a) a = x; if (y < b) b = y; if (x > c) c = x; if (y > d) d = y; } return { x0: a, y0: b, w: c - a, h: d - b }; }
+function normalize(p) { const r = resample(p, RS); if (!r) return null; const B = bbox(r), s = Math.max(B.w, B.h) || 1;
+  let cx = 0, cy = 0; for (const [x, y] of r) { cx += x; cy += y; } cx /= RS; cy /= RS; return r.map(([x, y]) => [(x - cx) / s, (y - cy) / s]); }
+function distAt(a, b, th) { const c = Math.cos(th), s = Math.sin(th); let d = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i][0] * c - a[i][1] * s, y = a[i][0] * s + a[i][1] * c; d += Math.hypot(x - b[i][0], y - b[i][1]); } return d / a.length; }
+function bestDist(a, b) { const phi = 0.5 * (Math.sqrt(5) - 1); let lo = -0.44, hi = 0.44, x1 = phi * lo + (1 - phi) * hi, x2 = (1 - phi) * lo + phi * hi, f1 = distAt(a, b, x1), f2 = distAt(a, b, x2);
+  while (hi - lo > 0.035) { if (f1 < f2) { hi = x2; x2 = x1; f2 = f1; x1 = phi * lo + (1 - phi) * hi; f1 = distAt(a, b, x1); } else { lo = x1; x1 = x2; f1 = f2; x2 = (1 - phi) * lo + phi * hi; f2 = distAt(a, b, x2); } }
+  return Math.min(f1, f2, distAt(a, b, 0)); }
+
+// 範本（座標 0～1，y 往下）
+const SHAPES = {
+  circle: { closed: true, loop: Array.from({ length: 48 }, (_, i) => { const a = -Math.PI / 2 + i / 48 * 2 * Math.PI; return [0.5 + 0.5 * Math.cos(a), 0.5 + 0.5 * Math.sin(a)]; }),
+    loops: [0.72, 1.38].map(k => Array.from({ length: 48 }, (_, i) => { const a = -Math.PI / 2 + i / 48 * 2 * Math.PI; return [0.5 + 0.5 * k * Math.cos(a), 0.5 + 0.5 * Math.sin(a)]; })) },
+  triangle: { closed: true, loops: [[[0.5, 0], [1, 0.87], [0, 0.87]], [[0, 0], [1, 0], [0.5, 0.87]]] },
+  square: { closed: true, loop: [[0, 0], [1, 0], [1, 1], [0, 1]], loops: [0.68, 1.45].map(k => [[0, 0], [k, 0], [k, 1], [0, 1]]) },
+  zigzag: { open: [[[0.65, 0], [0.2, 0.55], [0.75, 0.45], [0.3, 1]], [[0.35, 0], [0.8, 0.55], [0.25, 0.45], [0.7, 1]], [[0, 0], [1, 0], [0, 1], [1, 1]], [[1, 0], [0, 0], [1, 1], [0, 1]], [[0, 1], [0.25, 0], [0.5, 1], [0.75, 0], [1, 1]]] },
+  spiral: { open: [] },
+  vee: { open: [[[0, 0], [0.5, 1], [1, 0]], [[0, 0.55], [0.35, 1], [1, 0]], [[1, 0.55], [0.65, 1], [0, 0]]] },
+};
+for (const turns of [1.75, 2.25, 2.75]) for (let st = 0; st < 8; st++) for (const m of [1, -1]) { const p = [];
+  for (let i = 0; i <= 90; i++) { const t = i / 90, a = st * Math.PI / 4 + m * t * turns * 2 * Math.PI, r = 0.06 + 0.44 * t; p.push([0.5 + r * Math.cos(a), 0.5 + r * Math.sin(a)]); } SHAPES.spiral.open.push(p); }
+// 封閉形狀：存成一圈 64 點，比對時起點 64 個位置都試（先不轉角度挑出最近的 3 個，再微調角度），從哪裡開始畫都一樣
+const TEMPL = [];
+const shiftLoop = (loop, k) => { const out = new Array(RS); for (let i = 0; i < RS; i++) out[i] = loop[(k + i) % RS]; return out; };
+{ const closedT = (loop, id) => { for (const dir of [1, -1]) { const base = dir > 0 ? loop : loop.slice().reverse();
+      TEMPL.push({ id, closed: true, loop: normalize(resample([...base, base[0]], RS + 1).slice(0, RS)) }); } };
+  for (const [id, S] of Object.entries(SHAPES)) {
+    if (S.loop) closedT(S.loop, id);
+    if (S.loops) for (const l of S.loops) closedT(l, id);
+    if (S.open) for (const o of S.open) for (const r of [o, o.slice().reverse()]) TEMPL.push({ id, closed: false, pts: normalize(r) }); } }
+function tDist(g, T) { if (!T.closed) return bestDist(g, T.pts);
+  const ks = []; for (let k = 0; k < RS; k++) ks.push([distAt(g, shiftLoop(T.loop, k), 0), k]);
+  ks.sort((a, b) => a[0] - b[0]); let d = Infinity; for (let j = 0; j < 3; j++) d = Math.min(d, bestDist(g, shiftLoop(T.loop, ks[j][1]))); return d; }
+const REC_THR = 0.13;
+let SIM_ALL = false;   // 測試用：認不出來也回傳最接近的形狀   // 平均點距（形狀縮成 1×1）小於這個才算認出來
+
+// 轉角數：沿著線每隔 3 點看方向轉了多少，超過 50° 的地方算一個轉角
+function corners(g) { const n = g.length, ang = []; for (let i = 3; i < n - 3; i++) {
+    const a1 = Math.atan2(g[i][1] - g[i - 3][1], g[i][0] - g[i - 3][0]), a2 = Math.atan2(g[i + 3][1] - g[i][1], g[i + 3][0] - g[i][0]);
+    let d = Math.abs(a2 - a1); if (d > Math.PI) d = 2 * Math.PI - d; ang.push([i, d]); }
+  let c = 0, last = -99; for (const [i, d] of ang) if (d > 0.87 && i - last > 5) { const peak = ang.filter(q => Math.abs(q[0] - i) <= 3).every(q => q[1] <= d); if (peak) { c++; last = i; } }
+  return c; }
+function recognize(pts) {
+  const raw = pts.map(p => [p[0], p[1]]), L = pathLen(raw); if (L <= 0) return null;
+  const B = bbox(raw), diag = Math.hypot(B.w, B.h), gap = Math.hypot(raw[0][0] - raw[raw.length - 1][0], raw[0][1] - raw[raw.length - 1][1]);
+  if (gap / L > 0.8) return { id: 'line', d: 0 };
+  const g = normalize(raw); if (!g) return null;
+  const nc = corners(g), best = {}; for (const T of TEMPL) { let d = tDist(g, T);
+    if (T.closed && gap / diag > 0.42) d += 0.06;          // 圓、三角、方要大致畫回起點
+    if (!T.closed && gap / diag < 0.12) d += 0.04;
+    if (T.id === 'circle' && nc >= 3) d += 0.05;            // 有好幾個尖角 → 不是圓
+    if ((T.id === 'square' || T.id === 'triangle') && nc <= 1) d += 0.04;   // 幾乎沒有轉角 → 不是三角、方形
+    if (best[T.id] == null || d < best[T.id]) best[T.id] = d; }
+  let id = null, d = Infinity; for (const k in best) if (best[k] < d) { d = best[k]; id = k; }
+  return d < REC_THR || SIM_ALL ? { id, d, ok: d < REC_THR, all: best, nc } : null;
+}
+
+/* ── 特效 ── */
+const parts = [], FX = [];
+const SPRC = {};
+const mixW = (c, k) => c.map(v => Math.round(v + (255 - v) * k)).join();
+function spr(c) { const key = c.join(); if (SPRC[key]) return SPRC[key];
+  const cv2 = document.createElement('canvas'); cv2.width = cv2.height = 64; const g = cv2.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.2, `rgba(${mixW(c, 0.45)},0.9)`); gr.addColorStop(0.5, `rgba(${c.join()},0.35)`); gr.addColorStop(1, `rgba(${c.join()},0)`);
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return (SPRC[key] = cv2); }
+const rnd = (a, b) => a + Math.random() * (b - a), pick = a => a[(Math.random() * a.length) | 0];
+function emit(o) { parts.push(Object.assign({ t: performance.now() / 1000, life: 1, sz: 8 * DPR, vx: 0, vy: 0, drag: 0, g: 0, kind: 'glow', rot: 0, vr: 0, col: [255, 220, 150], ph: Math.random() * 6.28 }, o)); }
+function burst(x, y, n, col, sp, sz, life) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = rnd(sp * 0.3, sp) * DPR;
+  emit({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 2.5, life: rnd(life * 0.6, life), sz: rnd(sz * 0.5, sz) * DPR, col: Array.isArray(col[0]) ? pick(col) : col }); } }
+function circleStroke(x, y, r, w, style) { ctx.lineWidth = w; ctx.strokeStyle = style; ctx.beginPath(); ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2); ctx.stroke(); }
+function glowLine(pts, col, a, scale = 1) { for (const [w, al, c] of [[16, 0.22, col.join()], [6, 0.5, mixW(col, 0.4)], [2, 0.95, '255,255,255']]) {
+  ctx.lineWidth = w * DPR * scale; ctx.strokeStyle = `rgba(${c},${al * a})`; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.stroke(); } }
+function boltPts(a, b, disp, depth) { if (depth === 0) return [a, b];
+  const m = [(a[0] + b[0]) / 2 + (Math.random() - 0.5) * disp, (a[1] + b[1]) / 2 + (Math.random() - 0.5) * disp];
+  return boltPts(a, m, disp / 2, depth - 1).concat(boltPts(m, b, disp / 2, depth - 1).slice(1)); }
+
+const SPELLS = {
+  circle: { name: 'Solvira', zh: '光環護盾', shape: '圓圈', desc: '金色符文光環在你面前展開', col: [255, 210, 100] },
+  zigzag: { name: 'Fulgrath', zh: '雷霆閃電', shape: '閃電／Z 字', desc: '閃電從杖尖向四面八方劈出', col: [170, 150, 255] },
+  triangle: { name: 'Pyrenth', zh: '烈焰', shape: '三角形', desc: '熊熊火焰往上竄起', col: [255, 120, 40] },
+  spiral: { name: 'Vortessa', zh: '旋風', shape: '螺旋', desc: '捲起旋轉的風，最後向外炸開', col: [120, 255, 180] },
+  line: { name: 'Sagittara', zh: '光之箭', shape: '直線', desc: '光箭沿著你畫的方向飛出去', col: [255, 245, 200] },
+  vee: { name: 'Floressa', zh: '花瓣雨', shape: 'V 字（打勾）', desc: '花瓣從天空飄落下來', col: [255, 140, 190] },
+  square: { name: 'Crysvell', zh: '冰晶爆裂', shape: '方形', desc: '冰晶碎片和雪花向外炸開', col: [150, 215, 255] },
+};
+const BOOK_ORDER = ['circle', 'triangle', 'square', 'zigzag', 'spiral', 'vee', 'line'];
+
+const CAST = {
+  circle(g, now) { const c = SPELLS.circle.col, R = Math.max(g.r, 70 * DPR), t0 = now;
+    for (let i = 0; i < 48; i++) { const a = i / 48 * 6.28; emit({ x: g.cx + Math.cos(a) * R, y: g.cy + Math.sin(a) * R, vx: Math.cos(a) * 120 * DPR, vy: Math.sin(a) * 120 * DPR, drag: 3, life: rnd(0.5, 1), sz: rnd(5, 11) * DPR, col: c }); }
+    FX.push({ t0, dur: 2.8, draw(now, k) { const a = k < 0.08 ? k / 0.08 : k > 0.72 ? (1 - k) / 0.28 : 1, T = now - t0, cx = g.cx, cy = g.cy;
+      if (k < 0.3) circleStroke(cx, cy, R * (1 + k * 3.2), 5 * DPR, `rgba(${c.join()},${0.6 * (1 - k / 0.3)})`);
+      const gr = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R); gr.addColorStop(0, `rgba(${c.join()},0)`); gr.addColorStop(1, `rgba(${c.join()},${0.16 * a})`);
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.29); ctx.fill();
+      for (const [w, al] of [[20, 0.12], [7, 0.3], [2.4, 0.95]]) { circleStroke(cx, cy, R, w * DPR, `rgba(${w < 3 ? '255,250,230' : c.join()},${al * a})`); circleStroke(cx, cy, R * 0.8, w * DPR * 0.6, `rgba(${w < 3 ? '255,250,230' : c.join()},${al * a * 0.8})`); }
+      ctx.strokeStyle = `rgba(255,240,200,${0.85 * a})`; ctx.lineWidth = 1.8 * DPR; ctx.beginPath();
+      for (let i = 0; i < 18; i++) { const an = T * 0.7 + i / 18 * 6.283, ca = Math.cos(an), sa = Math.sin(an), r0 = R * 0.84, r1 = R * 0.96, v = i % 3;   // 符文刻痕
+        ctx.moveTo(cx + ca * r0, cy + sa * r0); ctx.lineTo(cx + ca * r1, cy + sa * r1);
+        const tx = -sa * R * 0.04, ty = ca * R * 0.04, rm = (r0 + r1) / 2;
+        if (v === 0) { ctx.moveTo(cx + ca * rm - tx, cy + sa * rm - ty); ctx.lineTo(cx + ca * rm + tx, cy + sa * rm + ty); }
+        else if (v === 1) { ctx.moveTo(cx + ca * r1, cy + sa * r1); ctx.lineTo(cx + ca * rm + tx, cy + sa * rm + ty); }
+        else { ctx.moveTo(cx + ca * r0 + tx, cy + sa * r0 + ty); ctx.lineTo(cx + ca * r1 + tx, cy + sa * r1 + ty); } }
+      ctx.stroke();
+      for (const sgn of [1, -1]) { ctx.beginPath(); for (let i = 0; i <= 3; i++) { const an = -sgn * T * 0.5 + sgn * Math.PI / 2 + i / 3 * 6.283, x = cx + Math.cos(an) * R * 0.74, y = cy + Math.sin(an) * R * 0.74; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+        ctx.strokeStyle = `rgba(${c.join()},${0.55 * a})`; ctx.lineWidth = 2 * DPR; ctx.stroke(); }
+      if (Math.random() < 0.6 * a) { const an = Math.random() * 6.28; emit({ x: cx + Math.cos(an) * R, y: cy + Math.sin(an) * R, vy: -30 * DPR, life: rnd(0.5, 1), sz: rnd(3, 7) * DPR, col: c }); } } }); },
+
+  zigzag(g, now) { const c = SPELLS.zigzag.col, t0 = now, L = Math.max(W, H) * 0.7, n = 5, base = Math.random() * 6.28;
+    const ends = Array.from({ length: n }, (_, i) => { const a = base + i / n * 6.28 + rnd(-0.3, 0.3), l = L * rnd(0.6, 1); return [g.cx + Math.cos(a) * l, g.cy + Math.sin(a) * l]; });
+    let bolts = [], lastGen = -1;
+    burst(g.cx, g.cy, 40, [c, [220, 220, 255]], 600, 12, 0.6);
+    FX.push({ t0, dur: 0.25, draw(now, k) { ctx.fillStyle = `rgba(235,230,255,${0.45 * (1 - k) * (1 - k)})`; ctx.fillRect(0, 0, W, H); } });
+    FX.push({ t0, dur: 0.85, draw(now, k) {
+      if (now - lastGen > 0.06) { lastGen = now; bolts = [];
+        for (const e of ends) { const main = boltPts([g.cx, g.cy], e, L * 0.25, 6); bolts.push(main);
+          for (let b = 0; b < 2; b++) { const st = main[(Math.random() * main.length * 0.7) | 0], a = Math.atan2(e[1] - g.cy, e[0] - g.cx) + rnd(-0.9, 0.9), l = L * rnd(0.12, 0.25);
+            bolts.push(boltPts(st, [st[0] + Math.cos(a) * l, st[1] + Math.sin(a) * l], l * 0.3, 4)); } }
+        for (const e of ends) if (Math.random() < 0.5) burst(e[0], e[1], 3, c, 200, 8, 0.4); }
+      const a = Math.pow(1 - k, 0.6) * rnd(0.55, 1);
+      bolts.forEach((b, i) => glowLine(b, c, a, i % 3 === 0 ? 1 : 0.6)); } }); },
+
+  triangle(g, now) { const pal = [[255, 210, 90], [255, 140, 40], [255, 80, 30]], t0 = now, r = Math.max(g.r, 60 * DPR);
+    burst(g.cx, g.cy, 70, pal, 500, 26, 0.9);
+    FX.push({ t0, dur: 2.0, draw(now, k) {
+      ctx.globalAlpha = 0.55 * (1 - k); const s = r * 2.2; ctx.drawImage(spr(pal[1]), g.cx - s, g.cy - s * 0.9, s * 2, s * 2); ctx.globalAlpha = 1;
+      if (k < 0.85) for (let i = 0; i < 9; i++) emit({ x: g.cx + rnd(-0.6, 0.6) * r, y: g.cy + rnd(-0.1, 0.5) * r, vx: rnd(-25, 25) * DPR, vy: -rnd(120, 320) * DPR, g: -80 * DPR,
+        life: rnd(0.5, 1.0), sz: rnd(14, 34) * DPR * (1 - k * 0.4), col: pick(pal) }); } }); },
+
+  spiral(g, now) { const c = SPELLS.spiral.col, t0 = now, R = Math.max(g.r, 80 * DPR), dir = g.dir || 1;
+    const Q = Array.from({ length: 150 }, () => ({ a: Math.random() * 6.28, r: R * rnd(0.25, 1.15), w: rnd(2.5, 4.5) * dir, p: null, h: rnd(-0.3, 0.3) }));
+    FX.push({ t0, dur: 2.4, draw(now, k, dt) { const fade = k < 0.1 ? k / 0.1 : k > 0.8 ? (1 - k) / 0.2 : 1;
+      ctx.lineCap = 'round';
+      for (const q of Q) { q.a += q.w * dt * (1 + k * 1.8);
+        let rr = q.r * (1 - 0.55 * Math.sin(Math.min(1, k / 0.8) * Math.PI / 2)); if (k > 0.8) rr *= 1 + (k - 0.8) * 9;
+        const x = g.cx + Math.cos(q.a) * rr, y = g.cy + Math.sin(q.a) * rr * 0.8 + q.h * R - k * R * 0.25;
+        if (q.p) { ctx.lineWidth = 2.6 * DPR; ctx.strokeStyle = `rgba(${c.join()},${0.55 * fade})`; ctx.beginPath(); ctx.moveTo(q.p[0], q.p[1]); ctx.lineTo(x, y); ctx.stroke();
+          ctx.lineWidth = 1 * DPR; ctx.strokeStyle = `rgba(240,255,245,${0.8 * fade})`; ctx.stroke(); }
+        q.p = [x, y]; }
+      ctx.globalAlpha = 0.5 * fade; const s = R * 0.7; ctx.drawImage(spr(c), g.cx - s, g.cy - s - k * R * 0.25, s * 2, s * 2); ctx.globalAlpha = 1;
+      if (Math.abs(k - 0.8) < 0.02 && !this.boom) { this.boom = true; burst(g.cx, g.cy - k * R * 0.25, 60, [c, [230, 255, 240]], 700, 12, 0.8); } } }); },
+
+  line(g, now) { const c = SPELLS.line.col, t0 = now, dx = g.end[0] - g.start[0], dy = g.end[1] - g.start[1], l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, sp = 2200 * DPR;
+    const hist = []; let hit = false;
+    burst(g.end[0], g.end[1], 25, c, 300, 10, 0.5);
+    FX.push({ t0, dur: 1.4, draw(now, k) { const T = now - t0;
+      if (!hit) { const x = g.end[0] + ux * sp * T, y = g.end[1] + uy * sp * T; hist.push([x, y]); if (hist.length > 14) hist.shift();
+        glowLine(hist.length > 1 ? hist : [[x - ux, y - uy], [x, y]], c, 1, 1.5);
+        const s = 38 * DPR; ctx.drawImage(spr(c), x - s, y - s, s * 2, s * 2);
+        for (let i = 0; i < 3; i++) emit({ x, y, vx: -ux * 150 * DPR + rnd(-60, 60) * DPR, vy: -uy * 150 * DPR + rnd(-60, 60) * DPR, drag: 2, life: rnd(0.3, 0.7), sz: rnd(3, 8) * DPR, col: c });
+        if (x < 0 || y < 0 || x > W || y > H) { hit = true; const hx = Math.min(W, Math.max(0, x)), hy = Math.min(H, Math.max(0, y)); this.hp = [hx, hy, T];
+          burst(hx, hy, 60, [c, [255, 220, 150]], 700, 14, 0.8); } }
+      else { const [hx, hy, T1] = this.hp, q = (T - T1) / 0.5; if (q < 1) circleStroke(hx, hy, q * 160 * DPR, 6 * DPR * (1 - q), `rgba(${c.join()},${0.8 * (1 - q)})`); } } }); },
+
+  vee(g, now) { const pal = [[255, 150, 190], [255, 190, 215], [255, 120, 170], [255, 225, 235]], t0 = now;
+    burst(g.cx, g.cy, 36, pal, 350, 10, 0.9);
+    FX.push({ t0, dur: 0.8, draw(now, k, dt) { for (let i = 0; i < 2; i++) emit({ kind: 'petal', x: rnd(-0.05, 1.05) * W, y: -rnd(10, 60) * DPR, vx: rnd(-30, 30) * DPR, vy: rnd(70, 150) * DPR,
+      rot: rnd(0, 6.28), vr: rnd(-3, 3), life: rnd(3.2, 4.6), sz: rnd(6, 12) * DPR, col: pick(pal) }); } }); },
+
+  square(g, now) { const c = SPELLS.square.col, t0 = now, R = Math.max(g.r, 70 * DPR);
+    for (let i = 0; i < 30; i++) { const a = Math.random() * 6.28, v = rnd(250, 750) * DPR;
+      emit({ kind: 'shard', x: g.cx, y: g.cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 2.8, rot: a, life: rnd(1.1, 1.7), sz: rnd(7, 15) * DPR, col: c }); }
+    for (let i = 0; i < 40; i++) emit({ x: g.cx + rnd(-1, 1) * R, y: g.cy + rnd(-1, 1) * R, vx: rnd(-20, 20) * DPR, vy: rnd(-40, 0) * DPR, g: 30 * DPR, life: rnd(1, 2.2), sz: rnd(3, 7) * DPR, col: [230, 245, 255] });
+    FX.push({ t0, dur: 1.7, draw(now, k) { const a = k < 0.1 ? 1 : (1 - k) / 0.9, s = R * 1.15 * (1 - Math.pow(1 - Math.min(1, k / 0.25), 3)), T = now - t0;   // 雪花
+      ctx.lineCap = 'round';
+      for (const [w, al, col] of [[10, 0.2, c.join()], [2.2, 0.9, '240,250,255']]) { ctx.lineWidth = w * DPR; ctx.strokeStyle = `rgba(${col},${al * a})`; ctx.beginPath();
+        for (let i = 0; i < 6; i++) { const an = i / 6 * 6.283 + T * 0.3, ca = Math.cos(an), sa = Math.sin(an);
+          ctx.moveTo(g.cx, g.cy); ctx.lineTo(g.cx + ca * s, g.cy + sa * s);
+          for (const f of [0.45, 0.72]) { const bx = g.cx + ca * s * f, by = g.cy + sa * s * f, bl = s * 0.22;
+            for (const sg of [1, -1]) { const ba = an + sg * 0.75; ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(ba) * bl, by + Math.sin(ba) * bl); } } }
+        ctx.stroke(); } } }); },
+};
+
+function drawFx(now, dt) {
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = FX.length - 1; i >= 0; i--) { const e = FX[i], k = (now - e.t0) / e.dur; if (k >= 1) { FX.splice(i, 1); continue; } if (k >= 0) { ctx.save(); e.draw(now, k, dt); ctx.restore(); ctx.globalCompositeOperation = 'lighter'; } }
+  for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i], age = now - p.t;
+    if (age > p.life) { parts.splice(i, 1); continue; }
+    p.vx *= 1 - Math.min(1, p.drag * dt); p.vy = p.vy * (1 - Math.min(1, p.drag * dt)) + p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    const f = 1 - age / p.life;
+    if (p.kind === 'glow') { const sz = p.sz * (0.35 + 0.65 * f); ctx.globalAlpha = f; ctx.drawImage(spr(p.col), p.x - sz, p.y - sz, sz * 2, sz * 2); }
+    else if (p.kind === 'shard') { ctx.globalAlpha = f; const ca = Math.cos(p.rot), sa = Math.sin(p.rot), l = p.sz * 2.4, w = p.sz * 0.45;
+      ctx.beginPath(); ctx.moveTo(p.x + ca * l, p.y + sa * l); ctx.lineTo(p.x - sa * w, p.y + ca * w); ctx.lineTo(p.x - ca * l * 0.6, p.y - sa * l * 0.6); ctx.lineTo(p.x + sa * w, p.y - ca * w); ctx.closePath();
+      ctx.fillStyle = `rgba(${p.col.join()},0.55)`; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.2 * DPR; ctx.stroke(); }
+    else if (p.kind === 'petal') { p.x += Math.sin(age * 2.2 + p.ph) * 40 * DPR * dt;
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, f * 3) * 0.92;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(1, 0.45 + 0.35 * Math.abs(Math.sin(age * 3 + p.ph)));
+      ctx.fillStyle = `rgb(${p.col.join()})`; ctx.beginPath(); ctx.ellipse(0, 0, p.sz, p.sz * 0.6, 0, 0, 6.29); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.ellipse(-p.sz * 0.25, -p.sz * 0.1, p.sz * 0.45, p.sz * 0.22, 0, 0, 6.29); ctx.fill(); ctx.restore();
+      ctx.globalCompositeOperation = 'lighter'; } }
+  if (parts.length > 1500) parts.splice(0, parts.length - 1500);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ── 音效（全部用 Web Audio 即時合成，不用下載音檔）── */
+let AC = null, soundOn = true;
+function ac() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } } if (AC.state === 'suspended') AC.resume(); return AC; }
+function tone(f0, f1, dur, type, vol, delay = 0) { const a = ac(); if (!a) return; const t = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + 0.05); }
+let NB = null;
+function noise(dur, type, f0, f1, vol, delay = 0, q = 1) { const a = ac(); if (!a) return; const t = a.currentTime + delay;
+  if (!NB) { NB = a.createBuffer(1, a.sampleRate * 2, a.sampleRate); const d = NB.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  const s = a.createBufferSource(), bq = a.createBiquadFilter(), g = a.createGain(); s.buffer = NB; bq.type = type; bq.Q.value = q;
+  bq.frequency.setValueAtTime(f0, t); bq.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.08, dur * 0.2)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(bq).connect(g).connect(a.destination); s.start(t); s.stop(t + dur + 0.05); }
+const SFX = {
+  circle: () => { [880, 1320, 1760].forEach((f, i) => tone(f, f, 1.5, 'sine', 0.1, i * 0.07)); tone(440, 440, 1.8, 'triangle', 0.06); },
+  zigzag: () => { noise(0.6, 'highpass', 2500, 700, 0.5); noise(1.0, 'lowpass', 500, 60, 0.7, 0.03); tone(110, 40, 0.7, 'sawtooth', 0.12); },
+  triangle: () => { noise(1.5, 'lowpass', 250, 2400, 0.4); noise(1.7, 'bandpass', 900, 250, 0.22, 0.1, 0.7); },
+  spiral: () => { noise(1.9, 'bandpass', 250, 1700, 0.4, 0, 2); noise(1.9, 'bandpass', 1700, 300, 0.22, 0.35, 2); },
+  line: () => { tone(1900, 320, 0.35, 'sine', 0.14); noise(0.3, 'highpass', 3500, 1200, 0.25); noise(0.5, 'lowpass', 700, 90, 0.45, 0.28); },
+  vee: () => { [1047, 1175, 1319, 1568, 1760, 2093].forEach((f, i) => tone(f, f, 0.9, 'sine', 0.07, i * 0.09)); },
+  square: () => { for (let i = 0; i < 10; i++) { const f = rnd(2000, 4500); tone(f, f, 0.3, 'sine', 0.05, i * 0.045); } noise(0.45, 'highpass', 6000, 3000, 0.16); },
+  fail: () => { noise(0.35, 'lowpass', 900, 180, 0.15); tone(220, 110, 0.3, 'triangle', 0.04); },
+};
+function say(t) { if (!soundOn || !window.speechSynthesis) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = 0.85; u.pitch = 0.85; speechSynthesis.speak(u); } catch (e) {} }
+
+function banner(name, zh, col, small) { const el = $('#spell'); el.querySelector('.nm').textContent = name; el.querySelector('.zh').textContent = zh;
+  el.style.setProperty('--c', `rgb(${col.join()})`); el.classList.toggle('small', !!small); el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
+
+let lastCast = { id: null, t: -1e9 };
+function cast(id, g, now) { const S = SPELLS[id]; if (!S) return;
+  CAST[id](g, now); banner(S.name, `${S.zh}・${S.shape}`, S.col);
+  if (soundOn) { try { SFX[id](); } catch (e) {} say(S.name); }
+  for (const p of trail) if (p.t >= g.t0 - 0.02 && p.t <= g.t1 + 0.02) p.c = S.col;   // 剛剛畫的那段痕跡變成咒語的顏色
+  lastCast = { id, t: now }; }
+
+// 一個畫完的形狀 → 認形狀 → 放咒語
+function castFromGesture(pts, now) {
+  if (pts.length < 5) return null;
+  const raw = pts.map(p => [p[0], p[1]]), L = pathLen(raw) / DPR, B = bbox(raw), diag = Math.hypot(B.w, B.h) / DPR, dur = pts[pts.length - 1][2] - pts[0][2];
+  if (L < 150 || diag < 80) return null;                                   // 太小：只是一般揮動
+  const r = recognize(raw);
+  if (!r) { if (L > 260 && dur > 0.4) { banner('✧ 沒認出形狀 ✧', '看看「咒語書」裡的形狀', [170, 160, 200], true); burst(raw[raw.length - 1][0], raw[raw.length - 1][1], 14, [170, 160, 200], 150, 9, 0.6); if (soundOn) SFX.fail(); } return null; }
+  let cx = 0, cy = 0; for (const [x, y] of raw) { cx += x; cy += y; } cx /= raw.length; cy /= raw.length;
+  let rr = 0, area = 0; for (const [x, y] of raw) rr += Math.hypot(x - cx, y - cy); rr /= raw.length;
+  for (let i = 1; i < raw.length; i++) area += raw[i - 1][0] * raw[i][1] - raw[i][0] * raw[i - 1][1];
+  cast(r.id, { cx, cy, r: rr, start: raw[0], end: raw[raw.length - 1], dir: area >= 0 ? 1 : -1, t0: pts[0][2], t1: pts[pts.length - 1][2] }, now);
+  return r;
+}
+
+// 記錄形狀
+const G = { pts: [], active: false, lastMove: 0, prev: null, src: null };
+function gestureFeed(x, y, now, src) {
+  if (src === 'ptr') { if (!G.active) { G.active = true; G.src = 'ptr'; G.pts = []; } G.pts.push([x, y, now]); G.lastMove = now; G.prev = [x, y, now]; return; }
+  const pv = G.prev; G.prev = [x, y, now];
+  if (!pv || now - pv[2] > 0.3) return;
+  const sp = Math.hypot(x - pv[0], y - pv[1]) / Math.max(now - pv[2], 1e-3) / DPR;
+  if (sp > 160 && !G.active && now - lastCast.t > 0.4) { G.active = true; G.src = 'cam'; G.pts = [pv]; }
+  if (sp > 160) G.lastMove = now;
+  if (G.active) { G.pts.push([x, y, now]); if (now - G.lastMove > 0.35 || now - G.pts[0][2] > 6) gestureEnd(now); }
+}
+function gestureIdle(now) { G.prev = null; if (G.active && G.src === 'cam' && now - G.lastMove > 0.25) gestureEnd(now); }
+function gestureEnd(now) { if (!G.active) return null; G.active = false; let pts = G.pts; G.pts = [];
+  if (G.src === 'cam') pts = pts.filter(p => p[2] <= G.lastMove + 0.05);
+  return castFromGesture(pts, now); }
+
+// 咒語書
+{ const list = $('#bookList'), ex = { circle: SHAPES.circle.loop.concat([SHAPES.circle.loop[0]]), triangle: [[0.5, 0], [1, 0.87], [0, 0.87], [0.5, 0]], square: [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+    zigzag: SHAPES.zigzag.open[0], spiral: SHAPES.spiral.open[0].slice().reverse(), vee: SHAPES.vee.open[0], line: [[0, 0.5], [1, 0.5]] };
+  for (const id of BOOK_ORDER) { const S = SPELLS[id], p = ex[id].map(([x, y]) => [12 + x * 76, 12 + y * 76 + (id === 'triangle' ? 5 : 0)]), c = `rgb(${S.col.join()})`;
+    const d = p.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' '), e = p[p.length - 1], f = p[p.length - 2], an = Math.atan2(e[1] - f[1], e[0] - f[0]);
+    const ah = [[e[0] - 9 * Math.cos(an - 0.45), e[1] - 9 * Math.sin(an - 0.45)], [e[0] - 9 * Math.cos(an + 0.45), e[1] - 9 * Math.sin(an + 0.45)]];
+    const el = document.createElement('div'); el.className = 'sp';
+    el.innerHTML = `<svg viewBox="0 0 100 100"><path d="${d}" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 0 4px ${c})"/>` +
+      `<path d="M${ah[0].join(' ')} L${e.join(' ')} L${ah[1].join(' ')}" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round"/><circle cx="${p[0][0]}" cy="${p[0][1]}" r="6" fill="#5dff9a"/></svg>` +
+      `<div class="n" style="color:${c}">${S.name}</div><div class="z">${S.zh}</div><div class="d">畫${S.shape}：${S.desc}</div>`;
+    list.appendChild(el); } }
+const openBook = () => { $('#book').hidden = false; }; $('#book1').onclick = openBook; $('#bBook').onclick = openBook; $('#bookClose').onclick = () => { $('#book').hidden = true; };
+$('#bSound').onclick = () => { soundOn = !soundOn; $('#bSound').classList.toggle('on', soundOn); if (soundOn) ac(); else if (window.speechSynthesis) speechSynthesis.cancel(); };
+
 /* ───────────── 畫面 ───────────── */
 function vmap() { const vw = video.videoWidth || 16, vh = video.videoHeight || 9, s = Math.max(W / vw, H / vh); return { dw: vw * s, dh: vh * s, ox: (W - vw * s) / 2, oy: (H - vh * s) / 2 }; }
 function toScreen(nx, ny) { const m = vmap(); let x = m.ox + nx * m.dw; const y = m.oy + ny * m.dh; if (mirror) x = W - x; return [x, y]; }
 
-let prevT = performance.now() / 1000, statusTxt = '';
+let prevT = performance.now() / 1000, statusTxt = '', practice = false, ptr = null;
+const STARS = Array.from({ length: 140 }, () => [Math.random(), Math.random(), Math.random() * 1.6 + 0.4, Math.random() * 6.28]);
+function drawSky(now) {
+  const gr = ctx.createRadialGradient(W / 2, H * 0.4, 0, W / 2, H * 0.4, Math.max(W, H) * 0.75); gr.addColorStop(0, '#2a1a48'); gr.addColorStop(1, '#0b0716');
+  ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+  for (const [x, y, r, ph] of STARS) { ctx.fillStyle = `rgba(255,240,210,${0.25 + 0.25 * Math.sin(now * 1.3 + ph)})`; ctx.fillRect(x * W, y * H, r * DPR, r * DPR); }
+}
 function setStatus(t) { if (t !== statusTxt) { statusTxt = t; $('#status').textContent = t; } }
 function frame() {
   requestAnimationFrame(frame);
   const now = performance.now() / 1000, dt = Math.min(0.05, now - prevT); prevT = now;
-  if (SIM) { ctx.fillStyle = '#1a1426'; ctx.fillRect(0, 0, W, H); }
+  if (SIM || practice) drawSky(now);
   else if (video.readyState >= 2) {
     const m = vmap(); ctx.save(); if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); } ctx.drawImage(video, m.ox, m.oy, m.dw, m.dh); ctx.restore();
     ctx.fillStyle = 'rgba(10,4,24,0.22)'; ctx.fillRect(0, 0, W, H);   // 稍微調暗，光比較明顯
     if (landmarker && video.currentTime !== lastVT) { lastVT = video.currentTime;
-      const nt = detect(now); WAND.tip = nt ? toScreen(nt[0], nt[1]) : null;
-      if (WAND.tip) addTip(WAND.tip[0], WAND.tip[1], now);
-      setStatus(!hasHand ? '把握著棍子的手放進畫面' : WAND.mode === 'wand' ? '✨ 魔杖就緒！揮動看看' : WAND.mode === 'finger' ? '☝ 用食指當魔杖' : '看到手了，但還沒找到棍子'); }
+      const nt = detect(now); const tp = nt ? toScreen(nt[0], nt[1]) : null;
+      if (!ptr) { WAND.tip = tp; if (tp) addTip(tp[0], tp[1], now, 'cam'); else gestureIdle(now); }
+      setStatus(!hasHand ? '把握著棍子的手放進畫面' : WAND.mode === 'wand' ? '✨ 魔杖就緒！停一下 → 畫形狀 → 停一下' : WAND.mode === 'finger' ? '☝ 用食指當魔杖' : '看到手了，但還沒找到棍子'); }
   } else { ctx.fillStyle = '#0d0818'; ctx.fillRect(0, 0, W, H); }
   drawTrail(now, dt);
+  drawFx(now, dt);
   if (WAND.tip) drawTip(WAND.tip[0], WAND.tip[1], now);
   if (debug && !SIM && WAND.dbg && AN.width) { const d = WAND.dbg, k = (p) => toScreen(p[0] / AN.width, p[1] / AN.height);
     const b = k(d.base), t = k(d.tip), F = k(d.F);
@@ -370,6 +698,17 @@ function frame() {
   if (debug && !SIM) for (const hd of hands) { ctx.fillStyle = '#ff5fd0'; for (const p of hd.lm) { const q = toScreen(p.x, p.y); ctx.fillRect(q[0] - 2 * DPR, q[1] - 2 * DPR, 4 * DPR, 4 * DPR); } }
 }
 requestAnimationFrame(frame);
+
+/* ───────────── 手指／滑鼠畫（練習模式，鏡頭模式下摸螢幕也可以畫）───────────── */
+cv.addEventListener('pointerdown', e => { ptr = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (_) {} ac(); const now = performance.now() / 1000;
+  WAND.tip = [e.clientX * DPR, e.clientY * DPR]; lastTip = null; addTip(WAND.tip[0], WAND.tip[1], now, 'ptr'); });
+cv.addEventListener('pointermove', e => { if (e.pointerId !== ptr) return; const now = performance.now() / 1000;
+  WAND.tip = [e.clientX * DPR, e.clientY * DPR]; addTip(WAND.tip[0], WAND.tip[1], now, 'ptr'); });
+const ptrEnd = e => { if (e.pointerId !== ptr) return; ptr = null; WAND.tip = null; gestureEnd(performance.now() / 1000); };
+cv.addEventListener('pointerup', ptrEnd); cv.addEventListener('pointercancel', ptrEnd);
+$('#practice').onclick = () => { practice = true; ac(); $('#start').style.display = 'none'; $('#status').style.display = 'block'; $('#tools').style.display = 'flex';
+  for (const id of ['#bFinger', '#bDebug', '#bCam']) $(id).style.display = 'none';
+  setStatus('用手指或滑鼠在畫面上畫形狀'); };
 
 /* ───────────── 鏡頭與辨識模型 ───────────── */
 async function initMP() {
@@ -395,7 +734,7 @@ async function startCam(next) {
   trail.length = 0; sparks.length = 0; WAND.rel = null; WAND.mode = 'none';
 }
 $('#go').onclick = async () => {
-  const b = $('#go'), msg = $('#msg'); b.disabled = true;
+  const b = $('#go'), msg = $('#msg'); b.disabled = true; ac();
   if (!navigator.mediaDevices || !window.isSecureContext) { msg.textContent = '這個瀏覽器不能開鏡頭（要用 https 網址開）'; b.disabled = false; return; }
   msg.textContent = '開啟鏡頭中…';
   try { await startCam(false); } catch (e) { msg.textContent = '沒辦法開鏡頭：請允許使用相機後再按一次'; b.disabled = false; console.warn(e); return; }
@@ -413,8 +752,8 @@ $('#bCam').onclick = () => startCam(true).catch(e => setStatus('切換鏡頭失�
 if (SIM) {
   $('#start').style.display = 'none';
   window.__sim = { reset: () => Object.assign(WAND, { rel: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] }), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
-    feed: (x, y, now) => addTip(x * W, y * H, now ?? performance.now() / 1000),
-    size: () => [W, H], trail, sparks };
+    feed: (x, y, now, src) => addTip(x * W, y * H, now ?? performance.now() / 1000, src),
+    size: () => [W, H], trail, sparks, recognize, setAll: v => (SIM_ALL = v), cast, castFromGesture, gestureEnd, SPELLS, TEMPL, parts, FX };
 }
 if ('serviceWorker' in navigator && window.isSecureContext && !SIM) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
