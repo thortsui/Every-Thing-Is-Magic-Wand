@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.8.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.8.1 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.8.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.8.1';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -501,7 +501,10 @@ function perfTick() { const t = performance.now(), el = t - PF.t0; if (el < 1000
 ` +
     `其他       ${pc(PF.misc)}  每幀${ms(PF.misc, PF.frames)}
 ` +
-    `空閒       ${pc(el - busy)}`;
+    `空閒       ${pc(el - busy)}
+` +
+    `骨架：${WAND.sk ? `握法 ${WAND.grip === 'index' ? '食指延伸' : '拳頭'}　${WAND.still ? '停住' : '在動'}（移動 ${(WAND.sk.dP || 0).toFixed(2)}、轉 ${(WAND.sk.dAg || 0).toFixed(2)}）
+      已量 拳頭${WAND.skG && WAND.skG.fist ? '✓' : '✗'} 食指${WAND.skG && WAND.skG.index ? '✓' : '✗'}　杖頭來源 ${WAND.skSrc || '-'}` : '還沒鎖定魔杖'}`;
   Object.assign(PF, { mp: 0, grab: 0, stick: 0, draw: 0, misc: 0, frames: 0, dets: 0, t0: t }); }
 const AN = document.createElement('canvas'), actx = AN.getContext('2d', { willReadFrequently: true });
 const fx = new OneEuro(1.4, 0.004), fy = new OneEuro(1.4, 0.004);
@@ -588,23 +591,24 @@ const newGC = () => ({ dA: 0, kL: 1, flip: false, flipN: 0, armed: false });
 function skelStep(hs, img, now, held) {
   if (OPT.noSkel || !img) return null;
   let S = WAND.sk;
-  if (!S || S.label !== WAND.label || S.lock !== WAND.lockId) S = WAND.sk = { label: WAND.label, lock: WAND.lockId, gE: 0, on: false, armed: false, act: false, offT: now, t: now, ax: null, ref: null, gr: 'fist', G: { fist: newGC(), index: newGC() }, pb: null, pa: null, vE: 0, stT: null };
+  if (!S || S.label !== WAND.label || S.lock !== WAND.lockId) S = WAND.sk = { label: WAND.label, lock: WAND.lockId, gE: 0, on: false, armed: false, act: false, offT: now, t: now, ax: null, ref: null, gr: 'fist', G: { fist: newGC(), index: newGC() }, hist: [] };
   S.act = false;
   const wh = WAND.label != null ? hs.find(x => x.label === WAND.label) : null;
-  if (!wh || !wh.lm || !wh.lm[20]) { if (!WAND.lastHand || now - WAND.lastHand.t > 1) { S.armed = false; S.ref = null; S.G = { fist: newGC(), index: newGC() }; } S.pb = null; return null; }
+  if (!wh || !wh.lm || !wh.lm[20]) { if (!WAND.lastHand || now - WAND.lastHand.t > 1) { S.armed = false; S.ref = null; S.G = { fist: newGC(), index: newGC() }; } S.hist = []; return null; }
   const dt = Math.min(0.2, Math.max(0, now - S.t)); S.t = now;
   const g = gripInfo(wh.lm, img.width, img.height);
   // 握法（有遲滯，不會一直跳）：食指伸直、伸出去夠遠、其他三指握著 → 食指延伸握
   if (S.gr === 'fist' && g.iStr > 0.93 && g.iR > 1.55 && g.oc > 0.55) S.gr = 'index'; else if (S.gr === 'index' && (g.iStr < 0.86 || g.iR < 1.35 || g.oc < 0.35)) S.gr = 'fist';
   if (S.gr === 'index') g.ax = g.iax;
   const GC = S.G[S.gr];
-  // 手有沒有停住：拳心移動速度（每秒幾個手掌長）和方向轉動速度都夠小，連續 0.12 秒
-  const ang2 = Math.atan2(g.ax[1], g.ax[0]), fdt = Math.max(dt, 1 / 120);
-  const sp = S.pb ? Math.hypot(g.base[0] - S.pb[0], g.base[1] - S.pb[1]) / fdt / g.hs3 : 0, aw = S.pa != null && S.pgr === S.gr ? Math.abs(wrapA(ang2 - S.pa)) / fdt : 0;
-  S.pb = g.base; S.pa = ang2; S.pgr = S.gr;
-  S.vE += (sp + aw * 0.6 - S.vE) * (1 - Math.exp(-dt / 0.08));
-  if (S.vE < (OPT.stillV || 1)) { if (S.stT == null) S.stT = now; } else S.stT = null;
-  const still = S.stT != null && now - S.stT >= 0.12;
+  // 手有沒有停住：看最近 0.3 秒，拳心離平均位置都不超過 0.15 個手掌長、方向差不超過 0.2 rad（用一段時間的範圍判斷，不怕手部模型每幀抖幾個像素）
+  const ang2 = Math.atan2(g.ax[1], g.ax[0]);
+  if (S.pgr !== S.gr) S.hist = []; S.pgr = S.gr;
+  (S.hist = S.hist || []).push([now, g.base[0], g.base[1], ang2]); while (S.hist.length && now - S.hist[0][0] > 0.3) S.hist.shift();
+  let mx = 0, my = 0, ms = 0, mc = 0; for (const h of S.hist) { mx += h[1]; my += h[2]; ms += Math.sin(h[3]); mc += Math.cos(h[3]); } mx /= S.hist.length; my /= S.hist.length; const ma = Math.atan2(ms, mc);
+  let dP = 0, dAg = 0; for (const h of S.hist) { dP = Math.max(dP, Math.hypot(h[1] - mx, h[2] - my)); dAg = Math.max(dAg, Math.abs(wrapA(h[3] - ma))); }
+  S.dP = dP / g.hs3; S.dAg = dAg;
+  const still = S.hist.length >= 3 && now - S.hist[0][0] >= 0.2 && S.dP < (OPT.stillP || 0.15) && dAg < (OPT.stillA || 0.2);
   S.gE = S.ax ? S.gE + (g.grip - S.gE) * (1 - Math.exp(-dt / SK_TAU)) : g.grip;
   // 握住：拳頭（劍、反手、菜刀）超過 0.6 算握住；握筆、指揮棒這種手指伸開的握法，跟「鎖定時的手型」比——彎曲程度掉到鎖定時的一半以下（手張開）才算放開
   const offTh = S.ref != null ? Math.max(0.1, Math.min(SK_OFF, S.ref * 0.5)) : SK_OFF;
@@ -622,9 +626,12 @@ function skelStep(hs, img, now, held) {
       else { GC.flipN = 0;
         if (e < 0.8) { const k = GC.armed ? 0.3 : 1; GC.dA = wrapA(GC.dA + wrapA(d - GC.dA) * k); GC.kL += (Math.min(3, Math.max(0.3, lv / pl)) - GC.kL) * k;
           S.ref = S.ref == null ? S.gE : S.ref + (S.gE - S.ref) * 0.2; if (!S.armed) S.on = true; S.armed = GC.armed = true; } } } }
+  if (SIM) { const K = window.__sks = window.__sks || {}, inc = k => K[k] = (K[k] || 0) + 1; inc('幀'); if (still) inc('停住'); if (imgNow) inc('影像有'); if (still && imgNow) inc('停住且影像有'); if (still && imgNow && !(pl > L * 0.35)) inc('杖朝鏡頭'); if (S.armed) inc('已量'); if (S.on) inc('握著'); }
+  WAND.grip = S.gr; WAND.still = still; WAND.skSrc = S.armed ? (S.on ? '' : '手沒握著') : '還沒停住量過';
   if (!(S.armed && S.on)) return null;   // 還沒在停住時量過任何一種握法：照舊用影像
-  S.act = true; WAND.mode = 'wand'; WAND.grip = S.gr; WAND.still = still;
-  if (imgNow && (still || OPT.skMove)) return null;   // 停住、影像有找到：用影像的杖頭（最準）
+  S.act = true; WAND.mode = 'wand'; WAND.skG = { fist: S.G.fist.armed, index: S.G.index.armed };
+  if (imgNow && (still || OPT.skMove)) { WAND.skSrc = '影像'; return null; }
+  WAND.skSrc = GC.armed ? '骨架' : '骨架（這種握法還沒量過）';   // 停住、影像有找到：用影像的杖頭（最準）
   // 揮動中（或停住但影像沒找到）：只用手骨架。這種握法還沒量過 → 用另一種握法量到的長度，方向照手指
   const o = GC.armed ? GC : S.G[S.gr === 'fist' ? 'index' : 'fist'], dA = GC.armed ? GC.dA : 0, kL = o.armed ? o.kL : 1;
   const c = Math.cos(dA), sn = Math.sin(dA), q = [(pv[0] * c - pv[1] * sn) * kL, (pv[0] * sn + pv[1] * c) * kL];
@@ -1194,7 +1201,7 @@ function frame() {
       if (ok && wandShown && WAND.lockId !== wandId) wandShown = false, wandT0 = null, wandNt = null;   // 換了一根魔杖：舊的消失，新的重新確認
       if (ok) { if (wandT0 == null || (!wandShown && now - wandLast > 0.2)) wandT0 = now, wandNt = null; wandLast = now; wandId = WAND.lockId;
         // 去掉瞬間的偏差：玩家不會揮很快，一下子跳太遠的點先不理；同一個新位置連續出現 3 幀（或 0.3 秒）才接受
-        const jd = wandNt ? Math.hypot(nt[0] - wandNt[0], nt[1] - wandNt[1]) : 0, lim = 0.05 + 2 * Math.min(now - wandNtT, 0.5);
+        const jd = wandNt ? Math.hypot(nt[0] - wandNt[0], nt[1] - wandNt[1]) : 0, lim = 0.05 + (WAND.sk && WAND.sk.act && /^骨架/.test(WAND.skSrc || '') ? 5 : 2) * Math.min(now - wandNtT, 0.5);   // 骨架推算的杖頭是連續的，揮快也接受（每秒 5 個畫面寬）
         if (!wandNt || jd <= lim || OPT.noJump) { wandNt = nt; wandNtT = now; jumpN = 0; }
         else { jumpN = jumpP && Math.hypot(nt[0] - jumpP[0], nt[1] - jumpP[1]) < 0.05 + 2 * dt ? jumpN + 1 : 1; jumpP = nt;
           if (jumpN >= 3 || now - wandNtT > 0.3) { wandNt = nt; wandNtT = now; jumpN = 0; } }

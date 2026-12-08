@@ -35,6 +35,7 @@ const srv = http.createServer((q, r) => { let u = q.url.split('?')[0]; if (u.end
   if (rows.some(x => x.hideN)) { const v = rows.filter(x => x.hideMed != null).map(x => x.hideMed).sort((a, b) => a - b);
     console.log(MODE, `只剩杖頭（第 30 幀後認不出手）：後 30 幀平均追到 ${(rows.reduce((a, x) => a + x.hideN, 0) / rows.length).toFixed(1)} 幀，誤差中位數 ${v.length ? v[v.length >> 1] : null}，${v.filter(x => x < 0.2).length}/${rows.length} 段誤差 < 0.2`); }
   if (process.env.DROPS) console.log(MODE, '掉掉', JSON.stringify(await pg.evaluate(() => window.DROPS || [])));
+  console.log('骨架統計', JSON.stringify(await pg.evaluate(() => { const k = document.getElementById('game').contentWindow.__sks; return k || null; })));
   console.log(MODE, '誤鎖的段', JSON.stringify(none.map((x, i) => [500 + i, x.grip, x.locked]).filter(x => x[2] > 0)));
   console.log('錯誤', JSON.stringify(errs));
   await b.close(); srv.close();
