@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.7.2 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.7.3 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.7.2';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.7.3';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -578,7 +578,7 @@ function probeTip(img, F, ang, maxL) {
   return best && [F[0] + Math.cos(best.a) * best.len, F[1] + Math.sin(best.a) * best.len];
 }
 function skelStep(hs, img, now, held) {
-  if (OPT.noSkel || !img) return null;
+  if (!OPT.skel || !img) return null;
   let S = WAND.sk;
   if (!S || S.label !== WAND.label) S = WAND.sk = { label: WAND.label, gE: 0, on: false, armed: false, act: false, offT: now, dA: 0, kL: 1, flip: false, flipN: 0, t: now, ax: null, ref: null };
   S.act = false;
@@ -651,7 +651,7 @@ function colTrack(img, pred, R, P, near, ang) {
 }
 function step(hs, img, now) {
   const tip = stepCore(hs, img, now);
-  if (OPT.noCol || !img || !BG || !BG.ok || BG.w !== img.width) return tip;
+  if (!OPT.col || !img || !BG || !BG.ok || BG.w !== img.width) return tip;
   const C = WAND.cs || (WAND.cs = { lastOK: -1e9, v: [0, 0] });
   // 沿用上一次的手（這幀其實認不出手）時，手的位置是舊的，影像找到的東西不可靠：不學顏色，顏色追蹤優先
   const d = WAND.dbg, found = !WAND.ghost && WAND.mode === 'wand' && WAND.lastDet === now && d && d.src === 'fg';
