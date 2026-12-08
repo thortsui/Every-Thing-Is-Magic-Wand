@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.7.4 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.8.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.7.4';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.8.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -560,7 +560,11 @@ function gripInfo(lm, W, H) {
   const tw = clamp01((tn / (tl || 1) - 0.8) / 0.12) * clamp01((tl / hs3 - 0.3) / 0.15) * clamp01((tu[0] * ax[0] + tu[1] * ax[1] + tu[2] * ax[2] + 0.2) / 0.4);
   ax = ax.map((v, i) => v * (1 - tw) + tu[i] * tw); n = len3(ax) || 1; ax = ax.map(v => v / n);
   let bx = 0, by = 0; for (const i of [5, 9, 13, 17, 6, 10, 14, 18]) { bx += lm[i].x * W; by += lm[i].y * H; }   // 拳心（跟 handF 一樣）
-  return { grip: s / ws, base: [bx / 8, by / 8], ax, hs3 };
+  // 食指延伸握法：食指伸直（指根→指尖 ÷ 三節長度，直的＝1）、伸出去夠遠，其他三指握著
+  const iv = sub3(lm[8], lm[5], W, H), iN = len3(iv) || 1, iL = len3(sub3(lm[6], lm[5], W, H)) + len3(sub3(lm[7], lm[6], W, H)) + len3(sub3(lm[8], lm[7], W, H));
+  let oc = 0; for (const [m, t] of [[9, 12], [13, 16], [17, 20]]) oc += clamp01((1.65 - len3(sub3(lm[t], w, W, H)) / (len3(sub3(lm[m], w, W, H)) || 1)) / 0.45) / 3;
+  const iR = len3(sub3(lm[8], w, W, H)) / (len3(sub3(lm[5], w, W, H)) || 1);
+  return { grip: s / ws, base: [bx / 8, by / 8], ax, hs3, iStr: iN / (iL || 1), iR, oc, iax: iv.map(v => v / iN) };
 }
 // 沿著方向找真正的杖尖：從拳心往外走，「和背景不一樣」的像素（門檻 28）連到哪裡，杖尖就在哪裡（光點不是離手固定距離，而是真正的筆頭）。
 // 方向左右各試 ±0.12、±0.25 弧度，取走得最遠的；筆朝著鏡頭時走沒多遠就停，杖尖就在手邊。maxL：最長不超過棍子真正的長度
@@ -577,37 +581,55 @@ function probeTip(img, F, ang, maxL) {
     const sc = last * (1 - Math.abs(da) * 0.4); if (!best || sc > best.sc) best = { sc, a, len: last }; }
   return best && [F[0] + Math.cos(best.a) * best.len, F[1] + Math.sin(best.a) * best.len];
 }
+/* V0.8.0 兩點定棍：棍子 = 「拳心」和「杖頭」兩點連成的線。只在手停住、影像清楚看到棍子時量這兩點（記下棍子跟手骨架差幾度、多長）；
+   手在動（揮動時影像會糊）就完全不看影像，只用手骨架推算。握法自動分兩種，各自記一組角度、長度：
+   拳頭握（棍子從虎口伸出：小指根→食指根方向）、食指延伸握（食指伸直貼著棍子：食指根→指尖方向）。__opt.noSkel 關掉；__opt.skMove 改回「動的時候也用影像校正」 */
+const newGC = () => ({ dA: 0, kL: 1, flip: false, flipN: 0, armed: false });
 function skelStep(hs, img, now, held) {
-  if (!OPT.skel || !img) return null;
+  if (OPT.noSkel || !img) return null;
   let S = WAND.sk;
-  if (!S || S.label !== WAND.label) S = WAND.sk = { label: WAND.label, gE: 0, on: false, armed: false, act: false, offT: now, dA: 0, kL: 1, flip: false, flipN: 0, t: now, ax: null, ref: null };
+  if (!S || S.label !== WAND.label || S.lock !== WAND.lockId) S = WAND.sk = { label: WAND.label, lock: WAND.lockId, gE: 0, on: false, armed: false, act: false, offT: now, t: now, ax: null, ref: null, gr: 'fist', G: { fist: newGC(), index: newGC() }, pb: null, pa: null, vE: 0, stT: null };
   S.act = false;
   const wh = WAND.label != null ? hs.find(x => x.label === WAND.label) : null;
-  if (!wh || !wh.lm || !wh.lm[20]) { if (!WAND.lastHand || now - WAND.lastHand.t > 1) { S.armed = false; S.ref = null; } return null; }
+  if (!wh || !wh.lm || !wh.lm[20]) { if (!WAND.lastHand || now - WAND.lastHand.t > 1) { S.armed = false; S.ref = null; S.G = { fist: newGC(), index: newGC() }; } S.pb = null; return null; }
   const dt = Math.min(0.2, Math.max(0, now - S.t)); S.t = now;
   const g = gripInfo(wh.lm, img.width, img.height);
+  // 握法（有遲滯，不會一直跳）：食指伸直、伸出去夠遠、其他三指握著 → 食指延伸握
+  if (S.gr === 'fist' && g.iStr > 0.93 && g.iR > 1.55 && g.oc > 0.55) S.gr = 'index'; else if (S.gr === 'index' && (g.iStr < 0.86 || g.iR < 1.35 || g.oc < 0.35)) S.gr = 'fist';
+  if (S.gr === 'index') g.ax = g.iax;
+  const GC = S.G[S.gr];
+  // 手有沒有停住：拳心移動速度（每秒幾個手掌長）和方向轉動速度都夠小，連續 0.12 秒
+  const ang2 = Math.atan2(g.ax[1], g.ax[0]), fdt = Math.max(dt, 1 / 120);
+  const sp = S.pb ? Math.hypot(g.base[0] - S.pb[0], g.base[1] - S.pb[1]) / fdt / g.hs3 : 0, aw = S.pa != null && S.pgr === S.gr ? Math.abs(wrapA(ang2 - S.pa)) / fdt : 0;
+  S.pb = g.base; S.pa = ang2; S.pgr = S.gr;
+  S.vE += (sp + aw * 0.6 - S.vE) * (1 - Math.exp(-dt / 0.08));
+  if (S.vE < (OPT.stillV || 1)) { if (S.stT == null) S.stT = now; } else S.stT = null;
+  const still = S.stT != null && now - S.stT >= 0.12;
   S.gE = S.ax ? S.gE + (g.grip - S.gE) * (1 - Math.exp(-dt / SK_TAU)) : g.grip;
   // 握住：拳頭（劍、反手、菜刀）超過 0.6 算握住；握筆、指揮棒這種手指伸開的握法，跟「鎖定時的手型」比——彎曲程度掉到鎖定時的一半以下（手張開）才算放開
   const offTh = S.ref != null ? Math.max(0.1, Math.min(SK_OFF, S.ref * 0.5)) : SK_OFF;
   if (!S.on && (S.gE > SK_ON || S.ref != null && S.gE > Math.min(SK_ON, S.ref * 0.8))) S.on = true; else if (S.on && S.gE < offTh) S.on = false;
-  if (S.on) S.offT = now; else if (now - S.offT > 1.2) { S.armed = false; S.ref = null; }   // 手張開太久：當作放下了
-  S.ax = S.ax ? S.ax.map((v, i) => v + (g.ax[i] - v) * (1 - Math.exp(-dt / 0.06))) : g.ax;   // 方向也做一點平滑
-  const L = g.hs3 * SK_L, sg = S.flip ? -1 : 1, pv = [S.ax[0] * L * sg, S.ax[1] * L * sg], pl = Math.hypot(pv[0], pv[1]);   // 投影到畫面上的長度（杖朝鏡頭時會變短）
-  // 影像這一幀找到了魔杖：校正方向差、長度比；方向剛好相反（棍子從小指那側伸出去，例如反手握）連續 3 次就翻過來
-  if (held && WAND.lastDet === now && WAND.dbg && pl > L * 0.35) {
+  if (S.on) S.offT = now; else if (now - S.offT > 1.2) { S.armed = false; S.ref = null; S.G = { fist: newGC(), index: newGC() }; }   // 手張開太久：當作放下了
+  S.ax = S.ax && S.axg === S.gr ? S.ax.map((v, i) => v + (g.ax[i] - v) * (1 - Math.exp(-dt / 0.06))) : g.ax; S.axg = S.gr;   // 方向也做一點平滑（換握法時直接換）
+  const L = g.hs3 * SK_L, sg = GC.flip ? -1 : 1, pv = [S.ax[0] * L * sg, S.ax[1] * L * sg], pl = Math.hypot(pv[0], pv[1]);   // 投影到畫面上的長度（杖朝鏡頭時會變短）
+  // 手停住、影像這一幀找到了魔杖：量「拳心→杖頭」，校正這種握法的方向差、長度比；方向剛好相反（棍子從小指那側伸出去，例如反手握）連續 3 次就翻過來
+  const imgNow = held && WAND.lastDet === now && WAND.dbg;
+  if (imgNow && (still || OPT.skMove) && pl > L * 0.35) {
     const t = WAND.dbg.tip, v = [t[0] - g.base[0], t[1] - g.base[1]], lv = Math.hypot(v[0], v[1]);
     if (lv > g.hs3 * 0.4) {
-      const d = wrapA(Math.atan2(v[1], v[0]) - Math.atan2(pv[1], pv[0])), e = S.armed ? Math.abs(wrapA(d - S.dA)) : 0;   // 第一次校正：差幾度都接受（各種握法棍子和指根連線的角度不一樣）
-      if (e > 2.3) { if (++S.flipN >= 3) { S.flip = !S.flip; S.flipN = 0; S.dA = wrapA(S.dA + Math.PI); } }
-      else { S.flipN = 0;
-        if (e < 0.8) { const k = S.armed ? 0.3 : 1; S.dA = wrapA(S.dA + wrapA(d - S.dA) * k); S.kL += (Math.min(3, Math.max(0.3, lv / pl)) - S.kL) * k;
-          S.ref = S.ref == null ? S.gE : S.ref + (S.gE - S.ref) * 0.2; if (!S.armed) S.on = true; S.armed = true; } } } }
-  if (!(S.armed && S.on)) return null;
-  S.act = true; WAND.mode = 'wand';
-  if (!OPT.skAlways && held && WAND.lastDet === now) return null;   // 這一幀影像有找到棍子：用影像的杖尖（比較準），骨架只負責補影像沒找到的幀
-  const c = Math.cos(S.dA), sn = Math.sin(S.dA), q = [(pv[0] * c - pv[1] * sn) * S.kL, (pv[0] * sn + pv[1] * c) * S.kL];
-  const pr = probeTip(img, g.base, Math.atan2(q[1], q[0]), Math.max(Math.hypot(q[0], q[1]), L * S.kL) * 1.25);   // 真正的筆頭（最長＝沒朝鏡頭時的長度再多 25%）
-  return pr || [g.base[0] + q[0], g.base[1] + q[1]];
+      const d = wrapA(Math.atan2(v[1], v[0]) - Math.atan2(pv[1], pv[0])), e = GC.armed ? Math.abs(wrapA(d - GC.dA)) : 0;   // 這種握法第一次校正：差幾度都接受
+      if (e > 2.3) { if (++GC.flipN >= 3) { GC.flip = !GC.flip; GC.flipN = 0; GC.dA = wrapA(GC.dA + Math.PI); } }
+      else { GC.flipN = 0;
+        if (e < 0.8) { const k = GC.armed ? 0.3 : 1; GC.dA = wrapA(GC.dA + wrapA(d - GC.dA) * k); GC.kL += (Math.min(3, Math.max(0.3, lv / pl)) - GC.kL) * k;
+          S.ref = S.ref == null ? S.gE : S.ref + (S.gE - S.ref) * 0.2; if (!S.armed) S.on = true; S.armed = GC.armed = true; } } } }
+  if (!(S.armed && S.on)) return null;   // 還沒在停住時量過任何一種握法：照舊用影像
+  S.act = true; WAND.mode = 'wand'; WAND.grip = S.gr; WAND.still = still;
+  if (imgNow && (still || OPT.skMove)) return null;   // 停住、影像有找到：用影像的杖頭（最準）
+  // 揮動中（或停住但影像沒找到）：只用手骨架。這種握法還沒量過 → 用另一種握法量到的長度，方向照手指
+  const o = GC.armed ? GC : S.G[S.gr === 'fist' ? 'index' : 'fist'], dA = GC.armed ? GC.dA : 0, kL = o.armed ? o.kL : 1;
+  const c = Math.cos(dA), sn = Math.sin(dA), q = [(pv[0] * c - pv[1] * sn) * kL, (pv[0] * sn + pv[1] * c) * kL];
+  if (still) { const pr = probeTip(img, g.base, Math.atan2(q[1], q[0]), Math.max(Math.hypot(q[0], q[1]), L * kL) * 1.25); if (pr) return pr; }   // 停住時影像清楚：沿方向找真正的筆頭
+  return [g.base[0] + q[0], g.base[1] + q[1]];
 }
 /* ───── 杖頭顏色追蹤 ─────
    影像清楚找到棍子時，記住杖尖那一小段的顏色（背景到處都是這個顏色就不用）。之後在預測的位置附近找「這個顏色、而且和背景不一樣」的一團：
