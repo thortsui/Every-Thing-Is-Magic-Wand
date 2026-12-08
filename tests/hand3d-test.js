@@ -8,12 +8,13 @@ const pw = require('playwright'), http = require('http'), fs = require('fs'), pa
 const root = path.join(__dirname, '..'), OUT = path.join(__dirname, 'out'), MODE = process.argv[2] || 'oracle', REP = +(process.argv[3] || 1), SNAP = process.argv[4] === 'snap';
 fs.mkdirSync(OUT, { recursive: true });
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const srv = http.createServer((q, r) => { let u = q.url.split('?')[0]; if (u.endsWith('/')) u += 'index.html'; fs.readFile(path.join(root, decodeURIComponent(u)), (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'content-type': mime[path.extname(u)] || 'application/octet-stream' }); r.end(d); } }); }).listen(8962);
+const srv = http.createServer((q, r) => { let u = q.url.split('?')[0]; if (u.endsWith('/')) u += 'index.html'; fs.readFile(path.join(root, decodeURIComponent(u)), (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'content-type': mime[path.extname(u)] || 'application/octet-stream' }); r.end(d); } }); }).listen(+(process.env.PORT || 8962));
 (async () => {
   const b = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 1000, height: 700 } }); const errs = []; pg.on('pageerror', e => errs.push(e.message));
-  await pg.goto('http://localhost:8962/tests/hand3d.html?w=640'); await pg.evaluate(() => H3.ready);
+  await pg.goto(`http://localhost:${process.env.PORT || 8962}/tests/hand3d.html?w=640`); await pg.evaluate(() => H3.ready);
   await pg.waitForFunction(() => document.getElementById('game').contentWindow.__sim, null, { timeout: 30000 });
+  if (process.env.OPT) await pg.evaluate(o => Object.assign(document.getElementById('game').contentWindow.__opt, o), JSON.parse(process.env.OPT));   // 測試用開關
   const { GRIPS, OBJS } = await pg.evaluate(() => ({ GRIPS: H3.GRIPS, OBJS: H3.OBJS }));
   // 判斷一段算不算成功：鎖定 ≥ 20 幀，而且杖尖誤差中位數 < 棍長 20%（杖尖常在畫面外的拐杖：方向誤差中位數 < 0.15 弧度）
   const good = x => x.locked >= 20 && (x.vis >= 15 ? x.med != null && x.med < 0.2 : x.angMed != null && x.angMed < 0.15);
@@ -28,6 +29,7 @@ const srv = http.createServer((q, r) => { let u = q.url.split('?')[0]; if (u.end
   console.log(MODE, '各段', JSON.stringify(rows.map(x => `${x.grip}/${x.obj} 鎖${x.locked} 誤差${x.med} 方向${x.angMed}${MODE === 'hand' ? ' 手' + x.hand : ''}${good(x) ? ' ✓' : ''}`)));
   console.log(MODE, '握法', JSON.stringify(by('grip')), '物品', JSON.stringify(by('obj')));
   console.log(MODE, `成功 ${rows.filter(good).length}/${rows.length}；沒拿東西 ${none.filter(x => x.locked > 0).length}/${none.length} 段誤鎖（共 ${none.reduce((a, x) => a + x.locked, 0)} 幀）；每幀 ${(rows.reduce((a, x) => a + x.ms, 0) / rows.length).toFixed(1)} ms`);
+  console.log(MODE, '誤鎖的段', JSON.stringify(none.map((x, i) => [500 + i, x.grip, x.locked]).filter(x => x[2] > 0)));
   console.log('錯誤', JSON.stringify(errs));
   await b.close(); srv.close();
 })().catch(e => { console.error(e); process.exit(1); });
