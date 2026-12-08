@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.5.3 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.6.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.5.3';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.6.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -538,11 +538,64 @@ function detect(now) {
 // 每個候選都追蹤著，等手動夠多（握在手上的點該移動半個手掌長以上），跟著手走的才鎖定成魔杖。
 const lerp2 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
 const D2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+/* ───── 骨架法（參考符文劍的握劍判定）─────
+   符文劍不找真的劍：看手指有沒有握起來（進入門檻嚴、維持門檻鬆，信心值做 0.1 秒平滑），劍沿著「小指根 → 食指根」（拇指伸直時偏向拇指）擺在拳心。
+   這裡一樣：影像先找到手上真的棍子（證明有拿東西）之後，只要手還握著，杖尖就由骨架推算，不會因為某幾幀影像沒找到就跳掉或消失；
+   影像每次找到棍子，就校正「骨架方向和真實棍子差幾度」「棍子多長」。手張開超過 1.2 秒（或手不見超過 1 秒）才放掉，要重新用影像找。 */
+const SK_ON = 0.6, SK_OFF = 0.3, SK_TAU = 0.1, SK_L = 2.2;   // 握住門檻：進入 0.6、維持到 0.3；預設杖長 = 2.2 倍手掌長（手腕到中指根）
+const sub3 = (a, b, W, H) => [(a.x - b.x) * W, (a.y - b.y) * H, ((a.z || 0) - (b.z || 0)) * W];
+const len3 = v => Math.hypot(v[0], v[1], v[2]);
+const clamp01 = v => Math.min(1, Math.max(0, v));
+const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+function gripInfo(lm, W, H) {
+  const w = lm[0], hs3 = len3(sub3(lm[9], w, W, H)) || 1;
+  // 四指彎曲程度：指尖到手腕 ÷ 指根到手腕（伸直約 1.9、握拳約 1.0～1.2）。食指在拿菜刀、握筆的握法可能伸著，權重低
+  let s = 0, ws = 0;
+  for (const [m, t, k] of [[5, 8, 0.5], [9, 12, 1], [13, 16, 1], [17, 20, 1]]) { const r = len3(sub3(lm[t], w, W, H)) / (len3(sub3(lm[m], w, W, H)) || 1); s += k * clamp01((1.65 - r) / 0.45); ws += k; }
+  // 握的方向：小指根 → 食指根；拇指伸直、朝虎口那一側時往拇指方向偏（同符文劍 bladeAxis）
+  let ax = sub3(lm[5], lm[17], W, H), n = len3(ax) || 1; ax = ax.map(v => v / n);
+  const tl = len3(sub3(lm[3], lm[2], W, H)) + len3(sub3(lm[4], lm[3], W, H)), td = sub3(lm[4], lm[2], W, H), tn = len3(td) || 1, tu = td.map(v => v / tn);
+  const tw = clamp01((tn / (tl || 1) - 0.8) / 0.12) * clamp01((tl / hs3 - 0.3) / 0.15) * clamp01((tu[0] * ax[0] + tu[1] * ax[1] + tu[2] * ax[2] + 0.2) / 0.4);
+  ax = ax.map((v, i) => v * (1 - tw) + tu[i] * tw); n = len3(ax) || 1; ax = ax.map(v => v / n);
+  let bx = 0, by = 0; for (const i of [5, 9, 13, 17, 6, 10, 14, 18]) { bx += lm[i].x * W; by += lm[i].y * H; }   // 拳心（跟 handF 一樣）
+  return { grip: s / ws, base: [bx / 8, by / 8], ax, hs3 };
+}
+function skelStep(hs, img, now, held) {
+  if (OPT.noSkel || !img) return null;
+  let S = WAND.sk;
+  if (!S || S.label !== WAND.label) S = WAND.sk = { label: WAND.label, gE: 0, on: false, armed: false, act: false, offT: now, dA: 0, kL: 1, flip: false, flipN: 0, t: now, ax: null, ref: null };
+  S.act = false;
+  const wh = WAND.label != null ? hs.find(x => x.label === WAND.label) : null;
+  if (!wh || !wh.lm || !wh.lm[20]) { if (!WAND.lastHand || now - WAND.lastHand.t > 1) { S.armed = false; S.ref = null; } return null; }
+  const dt = Math.min(0.2, Math.max(0, now - S.t)); S.t = now;
+  const g = gripInfo(wh.lm, img.width, img.height);
+  S.gE = S.ax ? S.gE + (g.grip - S.gE) * (1 - Math.exp(-dt / SK_TAU)) : g.grip;
+  // 握住：拳頭（劍、反手、菜刀）超過 0.6 算握住；握筆、指揮棒這種手指伸開的握法，跟「鎖定時的手型」比——彎曲程度掉到鎖定時的一半以下（手張開）才算放開
+  const offTh = S.ref != null ? Math.max(0.1, Math.min(SK_OFF, S.ref * 0.5)) : SK_OFF;
+  if (!S.on && (S.gE > SK_ON || S.ref != null && S.gE > Math.min(SK_ON, S.ref * 0.8))) S.on = true; else if (S.on && S.gE < offTh) S.on = false;
+  if (S.on) S.offT = now; else if (now - S.offT > 1.2) { S.armed = false; S.ref = null; }   // 手張開太久：當作放下了
+  S.ax = S.ax ? S.ax.map((v, i) => v + (g.ax[i] - v) * (1 - Math.exp(-dt / 0.06))) : g.ax;   // 方向也做一點平滑
+  const L = g.hs3 * SK_L, sg = S.flip ? -1 : 1, pv = [S.ax[0] * L * sg, S.ax[1] * L * sg], pl = Math.hypot(pv[0], pv[1]);   // 投影到畫面上的長度（杖朝鏡頭時會變短）
+  // 影像這一幀找到了魔杖：校正方向差、長度比；方向剛好相反（棍子從小指那側伸出去，例如反手握）連續 3 次就翻過來
+  if (held && WAND.lastDet === now && WAND.dbg && pl > L * 0.35) {
+    const t = WAND.dbg.tip, v = [t[0] - g.base[0], t[1] - g.base[1]], lv = Math.hypot(v[0], v[1]);
+    if (lv > g.hs3 * 0.4) {
+      const d = wrapA(Math.atan2(v[1], v[0]) - Math.atan2(pv[1], pv[0])), e = S.armed ? Math.abs(wrapA(d - S.dA)) : 0;   // 第一次校正：差幾度都接受（各種握法棍子和指根連線的角度不一樣）
+      if (e > 2.3) { if (++S.flipN >= 3) { S.flip = !S.flip; S.flipN = 0; S.dA = wrapA(S.dA + Math.PI); } }
+      else { S.flipN = 0;
+        if (e < 0.8) { const k = S.armed ? 0.3 : 1; S.dA = wrapA(S.dA + wrapA(d - S.dA) * k); S.kL += (Math.min(3, Math.max(0.3, lv / pl)) - S.kL) * k;
+          S.ref = S.ref == null ? S.gE : S.ref + (S.gE - S.ref) * 0.2; if (!S.armed) S.on = true; S.armed = true; } } } }
+  if (!(S.armed && S.on)) return null;
+  S.act = true; WAND.mode = 'wand';
+  if (!OPT.skAlways && held && WAND.lastDet === now) return null;   // 這一幀影像有找到棍子：用影像的杖尖（比較準），骨架只負責補影像沒找到的幀
+  const c = Math.cos(S.dA), sn = Math.sin(S.dA);
+  return [g.base[0] + (pv[0] * c - pv[1] * sn) * S.kL, g.base[1] + (pv[0] * sn + pv[1] * c) * S.kL];
+}
 function step(hs, img, now) {
   // 手部辨識偶爾幾幀認不出手（握著東西、揮太快）：已經用前景法鎖定魔杖時，0.5 秒內沿用上一次的手繼續找
   // （手本身是「粗的前景」會被遮掉，手上的東西還是找得到）
   if (hs.length) { const h = hs.find(x => x.label === WAND.label) || hs[0]; WAND.lastHand = { h, t: now }; }
-  else if (img && WAND.lastHand && (WAND.mode === 'wand' && WAND.src === 'fg' && now - WAND.lastHand.t < 0.5 && now - WAND.lastDet < 0.3 || OPT.ghostU && WAND.mode !== 'wand' && now - WAND.lastHand.t < 0.25)) hs = [WAND.lastHand.h];
+  else if (img && WAND.lastHand && (WAND.mode === 'wand' && WAND.src === 'fg' && now - WAND.lastHand.t < 0.5 && now - WAND.lastDet < 0.3 || WAND.sk && WAND.sk.act && now - WAND.lastHand.t < 0.6 || OPT.ghostU && WAND.mode !== 'wand' && now - WAND.lastHand.t < 0.25)) hs = [WAND.lastHand.h];
   const dets = [];   // 這一幀所有候選：{ r, hnd, rel }
   let top = null;
   if (img) for (const hnd of hs) { const mine = WAND.mode === 'wand' && hnd.label === WAND.label;
@@ -604,6 +657,8 @@ function step(hs, img, now) {
   WAND.cands = cands.filter(c => !c.done);
   for (const d of dets) if (!used.has(d) && WAND.cands.length < 8 && !(held && d.hnd.label === WAND.label && Math.hypot(d.rel[0] - WAND.rel[0], d.rel[1] - WAND.rel[1]) < 0.5))
     WAND.cands.push({ rel: d.rel, label: d.hnd.label, tip0: d.r.tip, t: now, fg: d.r.src === 'fg', ang: d.r.ang, n: 1 });
+  // 骨架法（參考符文劍）：鎖定過魔杖、手還握著 → 杖的方向、長度由手的骨架推算（穩），影像找到棍子時拿來校正
+  const sk = skelStep(hs, img, now, held); if (sk) return sk;
   // 握著魔杖：短暫找不到棍子（揮太快糊掉）就靠手的位置推算杖尖
   if (WAND.mode === 'wand' && now - WAND.lastDet < HOLD) { const wh = hs.find(x => x.label === WAND.label); if (!wh) return null;
     if (WAND.src === 'fg' && WAND.fgm) return now === WAND.lastDet && WAND.dbg && WAND.dbg.src === 'fg' ? WAND.dbg.tip : fgTip(wh.P);   // 這一幀有找到：直接用找到的杖尖
@@ -1091,7 +1146,7 @@ async function startCam(next) {
     stream = await navigator.mediaDevices.getUserMedia({ video: cons, audio: false }); video.srcObject = stream; await video.play(); }
   const fm = stream.getVideoTracks()[0].getSettings().facingMode;
   mirror = fm ? fm !== 'environment' : facing === 'user'; video.classList.toggle('mir', mirror);
-  trail.length = 0; sparks.length = 0; WAND.rel = null; WAND.mode = 'none';
+  trail.length = 0; sparks.length = 0; WAND.rel = null; WAND.sk = null; WAND.mode = 'none';
 }
 $('#bVoice').onclick = () => voiceSet(!voiceOn);
 if (!SR) $('#bVoice').style.display = 'none';   // 這個瀏覽器沒有語音辨識
@@ -1125,7 +1180,7 @@ $('#bCam').onclick = () => startCam(true).catch(e => setStatus('切換鏡頭失�
 
 if (SIM) {
   $('#start').style.display = 'none';
-  window.__sim = { MPOPT, findFists, stepBlob, setDet, matchSpell, voiceResult, fgUpdate, bg: () => BG, reset: () => (BG = null, Object.assign(WAND, { rel: null, bV: null, bF: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] })), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
+  window.__sim = { MPOPT, findFists, stepBlob, setDet, matchSpell, voiceResult, fgUpdate, bg: () => BG, reset: () => (BG = null, Object.assign(WAND, { sk: null, rel: null, bV: null, bF: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] })), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
     feed: (x, y, now, src) => addTip(x * W, y * H, now ?? performance.now() / 1000, src),
     size: () => [W, H], PF, trail, sparks, recognize, setAll: v => (SIM_ALL = v), cast, castFromGesture, gestureEnd, SPELLS, TEMPL, parts, FX };
 }
