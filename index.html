@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.4.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.5.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.4.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.5.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -116,7 +116,8 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
   const P = HB ? null : lm.map(p => [p.x * w, p.y * h]);
   const hs = HB ? HB.hs : Math.hypot(P[0][0] - P[9][0], P[0][1] - P[9][1]);   // 手的大小：手腕到中指根部
   if (hs < 10) return null;
-  let Fx = 0, Fy = 0;
+  let Fx = 0, Fy = 0, armOK = true;
+  if (!HB) { let sp = 0; for (const q of P) sp = Math.max(sp, Math.hypot(q[0] - P[0][0], q[1] - P[0][1])); armOK = hs > sp * 0.45; }   // 手腕到中指根部 跟 整隻手的大小 比：太短＝手腕朝著鏡頭
   if (HB) { Fx = HB.F[0]; Fy = HB.F[1]; } else { for (const i of [5, 9, 13, 17, 6, 10, 14, 18]) { Fx += P[i][0]; Fy += P[i][1]; } Fx /= 8; Fy /= 8; }   // 拳心（棍子穿過的地方）
   const R = Math.min(hs * 6.5, Math.max(w, h)), M = 11;   // M：邊緣留白（兩側取樣最遠 10 像素）
   const x0 = Math.max(M, Math.floor(Fx - R)), x1 = Math.min(w - 1 - M, Math.ceil(Fx + R)), y0 = Math.max(M, Math.floor(Fy - R)), y1 = Math.min(h - 1 - M, Math.ceil(Fy + R));
@@ -141,7 +142,9 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
     HB.armP = na > HB.r * HB.r * 0.6 ? Math.atan2(ay, ax) : null; }
   else {
     for (const [a, b] of BONES) for (let k = 0; k <= 4; k++) { const t = k / 4; stamp(P[a][0] + (P[b][0] - P[a][0]) * t, P[a][1] + (P[b][1] - P[a][1]) * t, hs * 0.2); }
-    let Cx = 0, Cy = 0; for (const i of [0, 5, 9, 13, 17]) { Cx += P[i][0]; Cy += P[i][1]; } stamp(Cx / 5, Cy / 5, hs * 0.45); }   // 手掌
+    let Cx = 0, Cy = 0; for (const i of [0, 5, 9, 13, 17]) { Cx += P[i][0]; Cy += P[i][1]; } stamp(Cx / 5, Cy / 5, hs * 0.45);   // 手掌
+    const ux = P[0][0] - P[9][0], uy = P[0][1] - P[9][1], ul = Math.hypot(ux, uy) || 1;   // 前臂：從手腕往「中指根 → 手腕」的方向延伸
+    if (armOK) for (let k = 0; k <= 8; k++) stamp(P[0][0] + ux / ul * hs * 0.5 * k, P[0][1] + uy / ul * hs * 0.5 * k, hs * (0.75 + k * 0.03)); }   // 手腕朝鏡頭（手被壓扁）時看不出前臂方向，不遮
   const UM = Math.ceil(HB ? HB.r * 1.5 : hs * 0.55), UB = 2 * UM + 1;   // 快速模式：拳頭「最胖」的地方常在手掌，棍子從拳頭邊緣穿出，所以放寬   // 直線離拳心多遠內才算（棍子是從拳頭穿出來的）
   if (acc.length < TB * UB) acc = new Float32Array(TB * UB); else acc.fill(0, 0, TB * UB);
   for (let y = y0; y <= y1; y++) ridgeO.fill(255, y * w + x0, y * w + x1 + 1);   // 255＝還沒算
@@ -166,13 +169,15 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
     return (ridgeO[i] = best < RT ? 0 : bo + 1); };
   // 投票只取一半的格子（隔一個像素），省時間；沿直線走的時候才每個像素都算
   let nr = 0;
+  const FGV = !HB && !(narrow && prevAng != null) && BG && BG.ok && BG.w === w ? BG.fg : null;
   const NW = narrow && prevAng != null, nc = Math.cos(prevAng || 0), ns = Math.sin(prevAng || 0), NT = Math.tan(0.5);
   let okT = null;
   if (NW) { okT = new Uint8Array(TB); for (let t = 0; t < TB; t++) { let d = Math.abs(t * TSTEP - (((prevAng % Math.PI) + Math.PI) % Math.PI)); d = Math.min(d, Math.PI - d); okT[t] = d < 0.5 ? 1 : 0; } }
-  for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2) {
+  if (!FGV) for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2) {   // 背景模型可用、還沒鎖定時不找直線，只用下面的前景法
     const dx = x - Fx, dy = y - Fy;
     if (NW) { const al = dx * nc + dy * ns, pp = Math.abs(dy * nc - dx * ns); if (pp > Math.max(0, al) * NT + hs * 0.6) continue; }   // 只看上一幀棍子方向的扇形
     else if (HB && motOK && !movingAt(x, y, HB.gw)) continue;   // 快速模式、還沒鎖定：只看有在動的地方
+    else if (FGV && !(FGV[y * w + x] || FGV[y * w + x - 1] || FGV[y * w + x + 1] || FGV[(y - 1) * w + x] || FGV[(y + 1) * w + x])) continue;   // 背景模型可用、還沒鎖定：只看前景（不動的背景紋理、牆縫不算）
     const o = ridgeAt(y * w + x); if (!o) continue; nr++;
     const cb0 = (o - 1) * 22.5;   // 這個稜線的方向（以 2° 一格算）
     for (let k = -12; k <= 12; k++) { const t = ((Math.round(cb0) + k) % TB + TB) % TB; if (NW && !okT[t]) continue;
@@ -185,7 +190,7 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
     if (bi < 0 || bv < hs * 0.15) break;
     const t = Math.floor(bi / UB), u = bi % UB - UM; peaks.push([t, u, bv]);
     for (let dt = -4; dt <= 4; dt++) { const tt = ((t + dt) % TB + TB) % TB; for (let du = -4; du <= 4; du++) { const uu = u + du; if (uu >= -UM && uu <= UM) acc[tt * UB + uu + UM] = 0; } } }
-  const all = [], armA = HB ? (HB.armP ?? HB.armA) : Math.atan2(P[0][1] - Fy, P[0][0] - Fx);
+  const all = [], armA = HB ? (HB.armP ?? HB.armA) : armOK ? Math.atan2(P[0][1] - P[9][1], P[0][0] - P[9][0]) : null;   // 前臂方向：中指根 → 手腕的延長線
   const maxGap = Math.max(4, hs * 0.15), startWin = hs * 0.35, minLen = Math.max(12, hs * 0.7);
   // 從手沿著直線往一個方向走：回傳連續稜線的起點、終點，以及是不是一路走到畫面（搜尋範圍）邊緣
   const march = (Qx, Qy, dx, dy, nx, ny, offs) => {
@@ -224,12 +229,38 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
       if (HB && r.edge) continue;                                // 快速模式：一路延伸到畫面邊緣的線（看不到杖尖，多半是背景的縫、桌邊）不算
       const ang = Math.atan2(dy * sg, dx * sg);
       let da = Math.abs(ang - armA) % (2 * Math.PI); if (da > Math.PI) da = 2 * Math.PI - da;
-      if (armA != null && da < (HB ? 1.2 : 0.52)) continue;      // 往手腕方向（沿著前臂）伸出去的不算（快速模式：棍子在拳頭「上面」，前臂在「下面」，放寬到 ±70°）
+      if (armA != null && da < (HB ? 1.2 : 0.7)) continue;      // 往手腕方向（沿著前臂）伸出去的不算（快速模式：棍子在拳頭「上面」，前臂在「下面」，放寬到 ±70°）
       let score = r.len * r.fill;
       if (HB && Math.sin(ang) < -0.3) score *= 1.15;            // 快速模式：棍子通常在拳頭上方
       if (prevAng != null) { let d = Math.abs(ang - prevAng) % (2 * Math.PI); if (d > Math.PI) d = 2 * Math.PI - d; if (NW && d > 0.6) continue; if (d < 0.45) score *= 1.3; }
       all.push({ score, len: r.len, fill: r.fill, ang, hs, edge: r.edge, F: [Fx, Fy], nr, tip: [Qx + dx * sg * r.last, Qy + dy * sg * r.last], base: [Qx + dx * sg * r.first, Qy + dy * sg * r.first] });
     }
+  }
+  // 前景法：和背景不一樣（有在動）、不是手也不是前臂、黏在手上的細長一塊＝手上拿的東西；離手最遠的那點＝杖尖
+  // 不管東西的形狀（尺、湯匙、拐杖）和握法都適用；背景紋理不會動，所以不會被當成棍子
+  if (!HB && BG && BG.ok && BG.w === w) {
+    const fg = BG.fg; if (labA.length < w * h) labA = new Int32Array(w * h);
+    for (let y = y0; y <= y1; y++) labA.fill(0, y * w + x0, y * w + x1 + 1);
+    let id = 0; const st = [], pts = [];
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i0 = y * w + x; if (!fg[i0] || maskA[i0] || labA[i0]) continue;
+      labA[i0] = ++id; st.length = 0; pts.length = 0; st.push(i0); let ax = 0, ay = 0, na = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+      while (st.length) { const j = st.pop(), jx = j % w, jy = (j / w) | 0; pts.push(j); sx += jx; sy += jy; sxx += jx * jx; syy += jy * jy; sxy += jx * jy;
+        let touch = false;
+        for (let k = 0; k < 4; k++) { const nx = jx + (k === 0 ? -1 : k === 1 ? 1 : 0), ny = jy + (k === 2 ? -1 : k === 3 ? 1 : 0); if (nx < x0 || nx > x1 || ny < y0 || ny > y1) continue;
+          const q = ny * w + nx; if (maskA[q]) touch = true; else if (fg[q] && !labA[q]) { labA[q] = id; st.push(q); } }
+        if (touch) { ax += jx; ay += jy; na++; } }
+      const n = pts.length; if (na < 2 || n < 8) continue;   // 沒黏在手上
+      const A = [ax / na, ay / na]; let T = null, td = 0; for (const j of pts) { const d = (j % w - A[0]) ** 2 + (((j / w) | 0) - A[1]) ** 2; if (d > td) { td = d; T = [j % w, (j / w) | 0]; } }
+      const len = Math.sqrt(td); if (len < hs * 0.6) continue;
+      let nd = Infinity; for (const q of P) nd = Math.min(nd, Math.hypot(q[0] - T[0], q[1] - T[1]));
+      if (nd < Math.max(10, hs * 0.6)) continue;   // 尖端要伸出手外面（手邊緣沒遮好的細條不算）
+      let out = 0; for (const j of pts) { const jx = j % w, jy = (j / w) | 0; let m = Infinity; for (const q of P) { const d = (q[0] - jx) ** 2 + (q[1] - jy) ** 2; if (d < m) m = d; } if (m > (hs * 0.45) ** 2) out++; }
+      if (out < n * 0.4) continue;                  // 大部分要在手外面
+      const mx = sx / n, my = sy / n, cxx = sxx / n - mx * mx, cyy = syy / n - my * my, cxy = sxy / n - mx * my, tr = cxx + cyy, dq = Math.sqrt(Math.max(0, tr * tr / 4 - (cxx * cyy - cxy * cxy)));
+      const el = Math.sqrt((tr / 2 + dq) / Math.max(0.3, tr / 2 - dq)); if (el < 2.2) continue;   // 要細長
+      const ang = Math.atan2(T[1] - A[1], T[0] - A[0]); if (armA != null && angD(ang, armA) < 0.7) continue;
+      let score = len * Math.min(1, el / 4) * 1.5; if (prevAng != null && angD(ang, prevAng) < 0.45) score *= 1.3;
+      all.push({ score, len: Math.round(len), fill: 1, ang, hs, edge: T[0] <= x0 + 1 || T[0] >= x1 - 1 || T[1] <= y0 + 1 || T[1] >= y1 - 1, F: [Fx, Fy], nr, tip: T, base: A, src: 'fg' }); }
   }
   // 依分數排好；杖尖太靠近的只留分數高的（同一根棍子不要重複）
   all.sort((a, b) => b.score - a.score);
@@ -238,6 +269,27 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
   if (!alts.length) return null;
   alts[0].alts = alts;
   return alts[0];
+}
+
+/* ───────────── 背景模型：記住「一直沒在動」的畫面，和它不一樣的地方＝前景（手、手上的東西）─────────────
+   每個像素：連續幾幀都沒什麼變化（穩定）就很快併進背景（剛移開的地方、拿著不動的東西都會變回背景）；
+   不穩定又和背景不同的＝前景。手持手機一直晃、整個畫面都在變的時候就不用（BG.ok＝false）。 */
+let BG = null, labA = new Int32Array(0);
+function fgUpdate(img) {
+  if (BG && BG.img === img) return;
+  const w = img.width, h = img.height, D = img.data, n = w * h;
+  if (!BG || BG.w !== w || BG.h !== h) { BG = { w, h, img, b: new Float32Array(n * 3), st: new Uint8Array(n), pv: new Uint8ClampedArray(D), fg: new Uint8Array(n), frames: 0, ok: false };
+    for (let i = 0; i < n; i++) { BG.b[i * 3] = D[i * 4]; BG.b[i * 3 + 1] = D[i * 4 + 1]; BG.b[i * 3 + 2] = D[i * 4 + 2]; } return; }
+  BG.img = img; BG.frames++;
+  const b = BG.b, st = BG.st, pv = BG.pv, fg = BG.fg; let cnt = 0;
+  for (let i = 0; i < n; i++) { const c = i * 4, r = D[c], g = D[c + 1], bl = D[c + 2], j = i * 3;
+    st[i] = Math.abs(r - pv[c]) + Math.abs(g - pv[c + 1]) + Math.abs(bl - pv[c + 2]) < 24 ? Math.min(255, st[i] + 1) : 0;
+    const f = Math.abs(r - b[j]) + Math.abs(g - b[j + 1]) + Math.abs(bl - b[j + 2]) > 45 ? 1 : 0; cnt += f;
+    fg[i] = f && st[i] < 3 ? 1 : 0;   // 前景還要「最近 3 幀內有變化」：剛移開、還沒併進背景的地方（殘影）是靜止的，不算
+    const a = st[i] >= 4 ? 0.5 : f ? 0 : 0.05;
+    if (a) { b[j] += (r - b[j]) * a; b[j + 1] += (g - b[j + 1]) * a; b[j + 2] += (bl - b[j + 2]) * a; } }
+  pv.set(D);
+  BG.ok = BG.frames >= 8 && cnt < n * 0.45;
 }
 
 /* ───────────── 快速模式：不用手部模型，直接找「圓圓的拳頭」 ─────────────
@@ -347,6 +399,11 @@ function stepBlob(fs, img, now) {
 }
 
 // 杖尖記在「手的座標」裡（棍子握在手上，跟著手一起動）：揮太快、棍子糊掉找不到時，靠手的位置推算杖尖
+// 前景法鎖定的東西：記住杖尖相對拳心的長度（像素）和「跟手的方向差多少」；短暫找不到時用這個推算（手在 3D 裡轉時比手的座標穩）
+const handF = P => { let x = 0, y = 0; for (const i of [5, 9, 13, 17, 6, 10, 14, 18]) { x += P[i][0]; y += P[i][1]; } return [x / 8, y / 8]; };
+const handAx = P => Math.atan2(P[9][1] - P[0][1], P[9][0] - P[0][0]);
+function fgMemo(P, tip) { const F = handF(P); WAND.fgm = { len: Math.hypot(tip[0] - F[0], tip[1] - F[1]), d: Math.atan2(tip[1] - F[1], tip[0] - F[0]) - handAx(P) }; }
+function fgTip(P) { const F = handF(P), a = handAx(P) + WAND.fgm.d; return [F[0] + Math.cos(a) * WAND.fgm.len, F[1] + Math.sin(a) * WAND.fgm.len]; }
 function toRel(P, tip) { const O = P[0], U = [P[9][0] - O[0], P[9][1] - O[1]], V = [P[17][0] - P[5][0], P[17][1] - P[5][1]];
   const det = U[0] * V[1] - U[1] * V[0]; if (Math.abs(det) < 1e-6) return null;
   const tx = tip[0] - O[0], ty = tip[1] - O[1]; return [(tx * V[1] - ty * V[0]) / det, (U[0] * ty - U[1] * tx) / det]; }
@@ -403,14 +460,14 @@ function detect(now) {
     return tip ? [tip[0] / aw, tip[1] / ah] : null; }
   fists = [];
   const res = landmarker.detectForVideo(video, performance.now());
+  actx.drawImage(video, 0, 0, aw, ah); const imgA = actx.getImageData(0, 0, aw, ah); fgUpdate(imgA);   // 背景模型每一幀都要更新（沒看到手的時候也要）
   const t1 = performance.now(); PF.mp += t1 - t0;
   const lms = res.landmarks || [], hd = res.handedness || res.handednesses || [];
   hands = lms.map((lm, k) => ({ lm, label: (hd[k] && hd[k][0] && hd[k][0].categoryName) || String(k), P: lm.map(p => [p.x * aw, p.y * ah]) }));
   hasHand = hands.length > 0;
   let tip = null;
   if (hasHand) {
-    actx.drawImage(video, 0, 0, aw, ah);
-    const img = actx.getImageData(0, 0, aw, ah);
+    const img = imgA;
     const t2 = performance.now(); PF.grab += t2 - t1;
     tip = step(hands, img, now); PF.stick += performance.now() - t2;
   } else tip = step(hands, null, now);
@@ -440,19 +497,25 @@ function step(hs, img, now) {
     const wh = hs.find(x => x.label === WAND.label), pT = wh && fromRel(wh.P, WAND.rel);
     for (const d of dets) if (d.hnd.label === WAND.label) {
       let e = Math.hypot(d.rel[0] - WAND.rel[0], d.rel[1] - WAND.rel[1]);
-      if (e >= 0.5 && pT) { let da = Math.abs(Math.atan2(pT[1] - d.r.F[1], pT[0] - d.r.F[0]) - d.r.ang) % (2 * Math.PI); if (da > Math.PI) da = 2 * Math.PI - da; if (da < 0.2) e = 0.5 + da; }
+      if (e >= 0.5 && pT) { const da = angD(Math.atan2(pT[1] - d.r.F[1], pT[0] - d.r.F[0]), d.r.ang); if (da < (d.r.src === 'fg' ? 0.4 : 0.2)) e = 0.5 + da * 0.5; }   // 前景找到的：手在 3D 裡轉動時「手的座標」不準，方向對就算
       if (e < 0.75 && e < md) { md = e; m = d; } }
-    if (m) { WAND.rel = lerp2(WAND.rel, m.rel, 0.5); WAND.lastDet = now; WAND.ang = m.r.ang; WAND.dbg = m.r; held = true; }
+    if (m) { WAND.rel = lerp2(WAND.rel, m.rel, m.r.src === 'fg' ? 0.7 : 0.5); WAND.lastDet = now; WAND.ang = m.r.ang; WAND.dbg = m.r; WAND.src = m.r.src; held = true; if (m.r.src === 'fg') fgMemo(m.hnd.P, m.r.tip); }
   }
   // 2. 其他候選：配對上一幀的候選，檢查是不是跟著手走
   const cands = WAND.cands.filter(c => now - c.t < 0.5), used = new Set();
   for (const c of cands) {
     let m = null, me = Infinity;
     for (const d of dets) { if (used.has(d) || d.hnd.label !== c.label) continue;
-      const pred = fromRel(d.hnd.P, c.rel), e = Math.min(D2(d.r.tip, pred), D2(d.r.tip, c.tip0));
+      const pred = fromRel(d.hnd.P, c.rel); let e = Math.min(D2(d.r.tip, pred), D2(d.r.tip, c.tip0));
+      if (c.fg && d.r.src === 'fg' && c.ang != null) e = Math.min(e, angD(d.r.ang, c.ang) * d.r.hs * 1.5);   // 前景候選：方向接近也算同一個
       if (e < d.r.hs * 0.6 && e < me) { me = e; m = d; } }
     if (!m) continue;
     used.add(m); c.t = now;
+    // 前景（有在動、黏在手上、細長）的候選：不動的背景本來就不會出現在前景，所以不用等手動夠多，連續 6 幀都在、夠長（半個手掌）就鎖定
+    if (c.fg && m.r.src === 'fg') { c.n = (c.n || 1) + 1; c.ang = m.r.ang; c.rel = m.rel;
+      if (c.n >= 6 && m.r.len >= m.r.hs * 0.5 && !(WAND.mode === 'wand' && WAND.src === 'fg' && now - WAND.lastDet < 0.3)) {
+        c.done = true; WAND.rel = m.rel; WAND.label = m.hnd.label; WAND.lastDet = now; WAND.ang = m.r.ang; WAND.mode = 'wand'; WAND.src = 'fg'; held = true; fgMemo(m.hnd.P, m.r.tip); }
+      continue; }
     const h = m.r.hs, pred = fromRel(m.hnd.P, c.rel), eA = D2(m.r.tip, pred), eS = D2(m.r.tip, c.tip0), mv = D2(pred, c.tip0);
     c.maxEA = Math.max(c.maxEA || 0, eA);
     if (c.maxEA > h * 0.45) { c.done = true; continue; }          // 有一幀沒跟著手走 → 不是握在手上的東西
@@ -461,15 +524,17 @@ function step(hs, img, now) {
     // 一路都跟著手走、最後離「留在原地」的位置夠遠、夠長（至少一個手掌長）→ 是魔杖。
     // 正握著魔杖、而且剛剛還找得到時不換（棍子另一頭也會跟著手走）
     if (c.maxEA < h * 0.35 && eA < eS * 0.4 && m.r.len >= h * 0.9 && !(WAND.mode === 'wand' && now - WAND.lastDet < 0.3)) {
-      WAND.rel = m.rel; WAND.label = m.hnd.label; WAND.lastDet = now; WAND.ang = m.r.ang; WAND.mode = 'wand'; held = true;
+      WAND.rel = m.rel; WAND.label = m.hnd.label; WAND.lastDet = now; WAND.ang = m.r.ang; WAND.mode = 'wand'; WAND.src = m.r.src; held = true;
       if (SIM) (WAND.locks = WAND.locks || []).push({ t: +now.toFixed(2), eA: +eA.toFixed(1), eS: +eS.toFixed(1), mv: +mv.toFixed(1), h: +h.toFixed(1), len: m.r.len }); }
   }
   // 結束檢查的候選拿掉；這一幀沒配對到的當成新候選
   WAND.cands = cands.filter(c => !c.done);
   for (const d of dets) if (!used.has(d) && WAND.cands.length < 8 && !(held && d.hnd.label === WAND.label && Math.hypot(d.rel[0] - WAND.rel[0], d.rel[1] - WAND.rel[1]) < 0.5))
-    WAND.cands.push({ rel: d.rel, label: d.hnd.label, tip0: d.r.tip, t: now });
+    WAND.cands.push({ rel: d.rel, label: d.hnd.label, tip0: d.r.tip, t: now, fg: d.r.src === 'fg', ang: d.r.ang, n: 1 });
   // 握著魔杖：短暫找不到棍子（揮太快糊掉）就靠手的位置推算杖尖
-  if (WAND.mode === 'wand' && now - WAND.lastDet < HOLD) { const wh = hs.find(x => x.label === WAND.label); return wh ? fromRel(wh.P, WAND.rel) : null; }
+  if (WAND.mode === 'wand' && now - WAND.lastDet < HOLD) { const wh = hs.find(x => x.label === WAND.label); if (!wh) return null;
+    if (WAND.src === 'fg' && WAND.fgm) return now === WAND.lastDet && WAND.dbg && WAND.dbg.src === 'fg' ? WAND.dbg.tip : fgTip(wh.P);   // 這一幀有找到：直接用找到的杖尖
+    return fromRel(wh.P, WAND.rel); }
   if (fingerMode && hs.length) { WAND.mode = 'finger'; return hs[0].P[8]; }
   WAND.mode = 'none'; return null;
 }
@@ -985,7 +1050,7 @@ $('#bCam').onclick = () => startCam(true).catch(e => setStatus('切換鏡頭失�
 
 if (SIM) {
   $('#start').style.display = 'none';
-  window.__sim = { findFists, stepBlob, setDet, matchSpell, voiceResult, reset: () => Object.assign(WAND, { rel: null, bV: null, bF: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] }), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
+  window.__sim = { findFists, stepBlob, setDet, matchSpell, voiceResult, fgUpdate, bg: () => BG, reset: () => (BG = null, Object.assign(WAND, { rel: null, bV: null, bF: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] })), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
     feed: (x, y, now, src) => addTip(x * W, y * H, now ?? performance.now() / 1000, src),
     size: () => [W, H], PF, trail, sparks, recognize, setAll: v => (SIM_ALL = v), cast, castFromGesture, gestureEnd, SPELLS, TEMPL, parts, FX };
 }
