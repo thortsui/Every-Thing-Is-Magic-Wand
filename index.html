@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.5.1 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.5.2 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.5.1';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.5.2';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -605,7 +605,9 @@ function step(hs, img, now) {
   for (const d of dets) if (!used.has(d) && WAND.cands.length < 8 && !(held && d.hnd.label === WAND.label && Math.hypot(d.rel[0] - WAND.rel[0], d.rel[1] - WAND.rel[1]) < 0.5))
     WAND.cands.push({ rel: d.rel, label: d.hnd.label, tip0: d.r.tip, t: now, fg: d.r.src === 'fg', ang: d.r.ang, n: 1 });
   // 握著魔杖：短暫找不到棍子（揮太快糊掉）就靠手的位置推算杖尖
+  WAND.baseA = null;
   if (WAND.mode === 'wand' && now - WAND.lastDet < HOLD) { const wh = hs.find(x => x.label === WAND.label); if (!wh) return null;
+    WAND.baseA = [0, 5, 9, 13, 17].reduce((a, i) => [a[0] + wh.P[i][0] / 5, a[1] + wh.P[i][1] / 5], [0, 0]);   // 握的地方（掌心），金色光帶從這裡畫到杖尖
     if (WAND.src === 'fg' && WAND.fgm) return now === WAND.lastDet && WAND.dbg && WAND.dbg.src === 'fg' ? WAND.dbg.tip : fgTip(wh.P);   // 這一幀有找到：直接用找到的杖尖
     return fromRel(wh.P, WAND.rel); }
   if (fingerMode && hs.length) { WAND.mode = 'finger'; return hs[0].P[8]; }
@@ -647,7 +649,7 @@ function drawTrail(now, dt) {
   // 痕跡本身也會飄出一點點光塵
   for (let k = 0; k < trail.length * (Q ? 0.012 : 0.03); k++) { const p = trail[(Math.random() * trail.length) | 0]; if (p) spark(p.x, p.y, 0.45); }
   ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'butt'; ctx.lineJoin = 'round';   // 平頭：每段剛好接在曲線中點，接縫不會重疊變亮點
-  const PASS = [[26, 0.09, '255,160,60'], [12, 0.2, '255,196,110'], [4.5, 0.55, '255,236,180'], [1.8, 0.95, '255,252,240']];
+  const PASS = [[26, 0.12, '255,170,20'], [12, 0.26, '255,196,50'], [4.5, 0.65, '255,220,110'], [1.8, 0.95, '255,242,190']];   // 金色
   // 每 4 段一條路徑（同一條路徑內不會重疊變亮點），透明度跟著年紀走；轉角用中點的二次曲線讓線條圓滑
   const n = trail.length;
   const isStart = j => j === 0 || trail[j - 1].s !== trail[j].s, isEnd = j => j === n - 1 || trail[j + 1].s !== trail[j].s;
@@ -674,6 +676,27 @@ function drawTrail(now, dt) {
     ctx.globalAlpha = f * tw; ctx.drawImage(SPR, s.x - sz, s.y - sz, sz * 2, sz * 2); }
   ctx.globalAlpha = 1;
   if (sparks.length > 600) sparks.splice(0, sparks.length - 600);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// 整根魔杖掃過的地方：從握的地方到杖尖，留下一片淡淡的金色光帶（約 1 秒淡掉）
+const sweep = [], SWEEP_LIFE = 1.1;
+function addSweep(b, t, now) {
+  const p = sweep[sweep.length - 1];
+  if (p && now - p.tm < 0.25 && Math.hypot(t[0] - p.t[0], t[1] - p.t[1]) < 3 * DPR) return;   // 幾乎沒動就不加（疊太多會過亮）
+  sweep.push({ b, t, tm: now, cut: !p || now - p.tm >= 0.25 });
+  if (sweep.length > 240) sweep.splice(0, sweep.length - 240);
+}
+function drawSweep(now) {
+  while (sweep.length && now - sweep[0].tm > SWEEP_LIFE) sweep.shift();
+  if (sweep.length < 2) return;
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 1; i < sweep.length; i++) { const a = sweep[i - 1], c = sweep[i]; if (c.cut) continue;
+    const f = Math.pow(Math.max(0, 1 - (now - c.tm) / SWEEP_LIFE), 1.5); if (f <= 0.01) continue;
+    const mb = [(a.b[0] + c.b[0]) / 2, (a.b[1] + c.b[1]) / 2], mt = [(a.t[0] + c.t[0]) / 2, (a.t[1] + c.t[1]) / 2];
+    const g = ctx.createLinearGradient(mb[0], mb[1], mt[0], mt[1]);
+    g.addColorStop(0, 'rgba(255,170,20,0)'); g.addColorStop(0.5, `rgba(255,185,40,${0.16 * f})`); g.addColorStop(1, `rgba(255,210,80,${0.42 * f})`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(a.b[0], a.b[1]); ctx.lineTo(a.t[0], a.t[1]); ctx.lineTo(c.t[0], c.t[1]); ctx.lineTo(c.b[0], c.b[1]); ctx.closePath(); ctx.fill(); }
   ctx.globalCompositeOperation = 'source-over';
 }
 
@@ -1028,10 +1051,12 @@ function frame() {
     ctx.clearRect(0, 0, W, H);   // 鏡頭畫面由底下的 <video> 直接顯示（調暗用 #dim），畫布只畫光痕和特效
     if ((DET === 'fast' || landmarker) && video.currentTime !== lastVT) { lastVT = video.currentTime; PF.dets++;
       const nt = detect(now); const tp = nt ? toScreen(nt[0], nt[1]) : null;
-      if (!ptr) { WAND.tip = tp; if (tp) addTip(tp[0], tp[1], now, 'cam'); else gestureIdle(now); }
+      if (!ptr) { WAND.tip = tp; if (tp) addTip(tp[0], tp[1], now, 'cam'); else gestureIdle(now);
+        if (tp && WAND.baseA && lastTip) addSweep(toScreen(WAND.baseA[0] / AN.width, WAND.baseA[1] / AN.height), [lastTip.x, lastTip.y], now); }
       setStatus(!hasHand ? '把握著棍子的手放進畫面' : WAND.mode === 'wand' ? '✨ 魔杖就緒！停一下 → 畫形狀 → 停一下' : WAND.mode === 'finger' ? '☝ 用食指當魔杖' : '看到手了，但還沒找到棍子'); }
   } else ctx.clearRect(0, 0, W, H);
   const tD = performance.now();
+  drawSweep(now);
   drawTrail(now, dt);
   drawFx(now, dt);
   if (WAND.tip) drawTip(WAND.tip[0], WAND.tip[1], now);
@@ -1060,7 +1085,7 @@ cv.addEventListener('pointermove', e => { if (e.pointerId !== ptr) return; const
   WAND.tip = [e.clientX * DPR, e.clientY * DPR]; addTip(WAND.tip[0], WAND.tip[1], now, 'ptr'); });
 const ptrEnd = e => { if (e.pointerId !== ptr) return; ptr = null; WAND.tip = null; gestureEnd(performance.now() / 1000); };
 cv.addEventListener('pointerup', ptrEnd); cv.addEventListener('pointercancel', ptrEnd);
-$('#practice').onclick = () => { practice = true; ac(); voiceSet(true); $('#start').style.display = 'none'; $('#status').style.display = 'block'; $('#tools').style.display = 'flex';
+$('#practice').onclick = () => { practice = true; ac(); $('#start').style.display = 'none'; $('#status').style.display = 'block'; $('#tools').style.display = 'flex';
   for (const id of ['#bFinger', '#bDebug', '#bCam', '#bMode']) $(id).style.display = 'none';
   setStatus('用手指或滑鼠在畫面上畫形狀'); };
 
@@ -1088,11 +1113,11 @@ async function startCam(next) {
     stream = await navigator.mediaDevices.getUserMedia({ video: cons, audio: false }); video.srcObject = stream; await video.play(); }
   const fm = stream.getVideoTracks()[0].getSettings().facingMode;
   mirror = fm ? fm !== 'environment' : facing === 'user'; video.classList.toggle('mir', mirror);
-  trail.length = 0; sparks.length = 0; WAND.rel = null; WAND.mode = 'none';
+  trail.length = 0; sparks.length = 0; sweep.length = 0; WAND.rel = null; WAND.mode = 'none';
 }
 $('#bVoice').onclick = () => voiceSet(!voiceOn);
 if (!SR) $('#bVoice').style.display = 'none';   // 這個瀏覽器沒有語音辨識
-$('#go').onclick = async () => { voiceSet(true);
+$('#go').onclick = async () => {
   const b = $('#go'), msg = $('#msg'); b.disabled = true; ac();
   if (!navigator.mediaDevices || !window.isSecureContext) { msg.textContent = '這個瀏覽器不能開鏡頭（要用 https 網址開）'; b.disabled = false; return; }
   msg.textContent = '開啟鏡頭中…';
@@ -1123,7 +1148,7 @@ $('#bCam').onclick = () => startCam(true).catch(e => setStatus('切換鏡頭失�
 if (SIM) {
   $('#start').style.display = 'none';
   window.__sim = { MPOPT, findFists, stepBlob, setDet, matchSpell, voiceResult, fgUpdate, bg: () => BG, reset: () => (BG = null, Object.assign(WAND, { rel: null, bV: null, bF: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] })), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
-    feed: (x, y, now, src) => addTip(x * W, y * H, now ?? performance.now() / 1000, src),
+    feed: (x, y, now, src) => addTip(x * W, y * H, now ?? performance.now() / 1000, src), sweep: (bx, by, tx, ty, now) => addSweep([bx * W, by * H], [tx * W, ty * H], now ?? performance.now() / 1000),
     size: () => [W, H], PF, trail, sparks, recognize, setAll: v => (SIM_ALL = v), cast, castFromGesture, gestureEnd, SPELLS, TEMPL, parts, FX };
 }
 if ('serviceWorker' in navigator && window.isSecureContext && !SIM) navigator.serviceWorker.register('sw.js').catch(() => {});
