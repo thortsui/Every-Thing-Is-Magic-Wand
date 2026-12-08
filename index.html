@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.6.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.6.1 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.6.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.6.1';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -295,12 +295,14 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
         if (m > (hs * 0.45) ** 2) out++; if (m < near2) { bx += jx; by += jy; nb++; } }
       if (na < 2 && nb < 2) continue;   // 沒黏在手上
       const A = na >= 2 ? [ax / na, ay / na] : [bx / nb, by / nb]; let T = null, td = 0; for (const j of pts) { const d = (j % w - A[0]) ** 2 + (((j / w) | 0) - A[1]) ** 2; if (d > td) { td = d; T = [j % w, (j / w) | 0]; } }
-      const len = Math.sqrt(td); if (len < hs * 0.6) continue;
+      // （實驗，預設關）已鎖定時放寬長度門檻：3D 測試反而變差（會抓到手邊的短碎片），筆朝鏡頭的情況改由 probeTip 沿方向找筆頭
+      const RX = narrow && prevAng != null && OPT.relax, kLen = RX ? 0.3 : 0.6;
+      const len = Math.sqrt(td); if (len < hs * kLen) continue;
       let nd = Infinity; for (const q of P) nd = Math.min(nd, Math.hypot(q[0] - T[0], q[1] - T[1]));
-      if (nd < Math.max(10, hs * 0.6)) continue;   // 尖端要伸出手外面（手邊緣沒遮好的細條不算）
-      if (out < n * 0.4) continue;                  // 大部分要在手外面
+      if (nd < Math.max(RX ? 6 : 10, hs * (RX ? 0.3 : 0.6))) continue;   // 尖端要伸出手外面（手邊緣沒遮好的細條不算）
+      if (out < n * (RX ? 0.25 : 0.4)) continue;                  // 大部分要在手外面
       const mx = sx / n, my = sy / n, cxx = sxx / n - mx * mx, cyy = syy / n - my * my, cxy = sxy / n - mx * my, tr = cxx + cyy, dq = Math.sqrt(Math.max(0, tr * tr / 4 - (cxx * cyy - cxy * cxy)));
-      const el = Math.sqrt((tr / 2 + dq) / Math.max(0.3, tr / 2 - dq)); if (el < 2.2) continue;   // 要細長
+      const el = Math.sqrt((tr / 2 + dq) / Math.max(0.3, tr / 2 - dq)); if (el < (RX ? 1.6 : 2.2)) continue;   // 要細長
       if (n / len > tk * 2.2) continue;   // 平均寬度太寬（不是長條物）
       { let nc = 0; const bw = x1 - x0 + 1; for (const j of pts) if (nearC[(((j / w) | 0) - y0) * bw + (j % w) - x0]) nc++; if (nc > n * (OPT.nearK || 0.75) && !OPT.noNear) continue; }   // 大部分貼著手臂之類的大塊東西＝它的邊緣
       let ang = Math.atan2(T[1] - A[1], T[0] - A[0]);
@@ -560,6 +562,21 @@ function gripInfo(lm, W, H) {
   let bx = 0, by = 0; for (const i of [5, 9, 13, 17, 6, 10, 14, 18]) { bx += lm[i].x * W; by += lm[i].y * H; }   // 拳心（跟 handF 一樣）
   return { grip: s / ws, base: [bx / 8, by / 8], ax, hs3 };
 }
+// 沿著方向找真正的杖尖：從拳心往外走，「和背景不一樣」的像素（門檻 28）連到哪裡，杖尖就在哪裡（光點不是離手固定距離，而是真正的筆頭）。
+// 方向左右各試 ±0.12、±0.25 弧度，取走得最遠的；筆朝著鏡頭時走沒多遠就停，杖尖就在手邊。maxL：最長不超過棍子真正的長度
+function probeTip(img, F, ang, maxL) {
+  if (OPT.noProbe || !img || !BG || !BG.ok || BG.w !== img.width) return null;
+  const w = img.width, h = img.height, D = img.data, bgb = BG.b, fg = BG.fg;
+  let best = null;
+  for (const da of [0, -0.12, 0.12, -0.25, 0.25]) { const a = ang + da, ux = Math.cos(a), uy = Math.sin(a); let gap = 0, last = 0;
+    for (let t = 1; t <= maxL; t++) { const px = F[0] + ux * t, py = F[1] + uy * t; let hit = false, outI = false;
+      for (const o of [0, -1, 1]) { const qx = Math.round(px - uy * o), qy = Math.round(py + ux * o); if (qx < 0 || qx >= w || qy < 0 || qy >= h) { outI = true; break; }
+        const q = qy * w + qx, c = q * 4; if (fg[q] || Math.abs(D[c] - bgb[q * 3]) + Math.abs(D[c + 1] - bgb[q * 3 + 1]) + Math.abs(D[c + 2] - bgb[q * 3 + 2]) > 28) { hit = true; break; } }
+      if (outI) { last = t; break; }   // 走出畫面：杖尖在畫面外，就停在邊緣
+      if (hit) { gap = 0; last = t; } else if (++gap > 3) break; }
+    const sc = last * (1 - Math.abs(da) * 0.4); if (!best || sc > best.sc) best = { sc, a, len: last }; }
+  return best && [F[0] + Math.cos(best.a) * best.len, F[1] + Math.sin(best.a) * best.len];
+}
 function skelStep(hs, img, now, held) {
   if (OPT.noSkel || !img) return null;
   let S = WAND.sk;
@@ -588,8 +605,9 @@ function skelStep(hs, img, now, held) {
   if (!(S.armed && S.on)) return null;
   S.act = true; WAND.mode = 'wand';
   if (!OPT.skAlways && held && WAND.lastDet === now) return null;   // 這一幀影像有找到棍子：用影像的杖尖（比較準），骨架只負責補影像沒找到的幀
-  const c = Math.cos(S.dA), sn = Math.sin(S.dA);
-  return [g.base[0] + (pv[0] * c - pv[1] * sn) * S.kL, g.base[1] + (pv[0] * sn + pv[1] * c) * S.kL];
+  const c = Math.cos(S.dA), sn = Math.sin(S.dA), q = [(pv[0] * c - pv[1] * sn) * S.kL, (pv[0] * sn + pv[1] * c) * S.kL];
+  const pr = probeTip(img, g.base, Math.atan2(q[1], q[0]), Math.max(Math.hypot(q[0], q[1]), L * S.kL) * 1.25);   // 真正的筆頭（最長＝沒朝鏡頭時的長度再多 25%）
+  return pr || [g.base[0] + q[0], g.base[1] + q[1]];
 }
 function step(hs, img, now) {
   // 手部辨識偶爾幾幀認不出手（握著東西、揮太快）：已經用前景法鎖定魔杖時，0.5 秒內沿用上一次的手繼續找
@@ -661,7 +679,8 @@ function step(hs, img, now) {
   const sk = skelStep(hs, img, now, held); if (sk) return sk;
   // 握著魔杖：短暫找不到棍子（揮太快糊掉）就靠手的位置推算杖尖
   if (WAND.mode === 'wand' && now - WAND.lastDet < HOLD) { const wh = hs.find(x => x.label === WAND.label); if (!wh) return null;
-    if (WAND.src === 'fg' && WAND.fgm) return now === WAND.lastDet && WAND.dbg && WAND.dbg.src === 'fg' ? WAND.dbg.tip : fgTip(wh.P);   // 這一幀有找到：直接用找到的杖尖
+    if (WAND.src === 'fg' && WAND.fgm) { if (now === WAND.lastDet && WAND.dbg && WAND.dbg.src === 'fg') return WAND.dbg.tip;   // 這一幀有找到：直接用找到的杖尖
+      const t = fgTip(wh.P), F = handF(wh.P); return probeTip(img, F, Math.atan2(t[1] - F[1], t[0] - F[0]), WAND.fgm.len * 1.25) || t; }   // 沒找到：沿記住的方向找真正的筆頭
     return fromRel(wh.P, WAND.rel); }
   if (fingerMode && hs.length) { WAND.mode = 'finger'; return hs[0].P[8]; }
   WAND.mode = 'none'; return null;
