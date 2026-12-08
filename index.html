@@ -26,6 +26,7 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
 .chip.on{background:#ffd98a40;border-color:#ffd98a}
 #ver{position:fixed;left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));font-size:12px;opacity:.6;cursor:pointer;display:flex;align-items:center;gap:4px;z-index:6}
 #ver svg{width:12px;height:12px}
+#perf{position:fixed;left:max(8px,env(safe-area-inset-left));top:max(56px,calc(env(safe-area-inset-top) + 48px));padding:8px 10px;border-radius:10px;background:#0d0818cc;font:12px/1.55 ui-monospace,Consolas,monospace;white-space:pre;z-index:3;pointer-events:none}
 #start .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 .btn.sm{font-size:16px;padding:10px 20px}
 #spell{position:fixed;left:0;right:0;top:16%;text-align:center;pointer-events:none;opacity:0;z-index:4;--c:#ffd98a}
@@ -49,7 +50,7 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
 </style>
 </head>
 <body>
-<video id="v" playsinline muted autoplay></video><div id="dim"></div>
+<video id="v" playsinline muted autoplay></video><div id="dim"></div><div id="perf" hidden></div>
 <canvas id="c"></canvas>
 <div id="start">
   <h1>萬物皆魔杖</h1>
@@ -76,9 +77,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.3.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.3.1 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.3.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.3.1';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -229,6 +230,27 @@ const WAND = { rel: null, label: null, lastDet: -1e9, streak: 0, ang: null, dbg:
 const HOLD = 0.8;                 // 找不到棍子時，靠手推算杖尖最多多久（秒）
 let fingerMode = false, debug = false, landmarker = null, stream = null, mirror = true, facing = 'user', lastVT = -1, procMs = 0;
 let hands = [], hasHand = false;
+// 效能統計：每一秒算一次各部分佔了多少時間（顯示偵測時左上角顯示）
+const PF = { mp: 0, grab: 0, stick: 0, draw: 0, misc: 0, frames: 0, dets: 0, t0: performance.now(), last: null };
+function perfTick() { const t = performance.now(), el = t - PF.t0; if (el < 1000) return;
+  const busy = PF.mp + PF.grab + PF.stick + PF.draw + PF.misc, pc = v => (v / el * 100).toFixed(0).padStart(3) + '%', ms = (v, n) => (n ? v / n : 0).toFixed(1).padStart(5) + ' ms';
+  PF.last = { fps: PF.frames * 1000 / el, dps: PF.dets * 1000 / el, mp: PF.mp / el, grab: PF.grab / el, stick: PF.stick / el, draw: PF.draw / el, misc: PF.misc / el, idle: 1 - busy / el,
+    mpMs: PF.dets ? PF.mp / PF.dets : 0, stickMs: PF.dets ? PF.stick / PF.dets : 0, drawMs: PF.frames ? PF.draw / PF.frames : 0 };
+  if (debug) $('#perf').textContent =
+    `畫面 ${(PF.frames * 1000 / el).toFixed(0)} fps　辨識 ${(PF.dets * 1000 / el).toFixed(0)} 次/秒　畫質 ${Q ? '省電' : '完整'}
+` +
+    `手部辨識   ${pc(PF.mp)}  每次${ms(PF.mp, PF.dets)}
+` +
+    `取鏡頭畫面 ${pc(PF.grab)}  每次${ms(PF.grab, PF.dets)}
+` +
+    `找棍子     ${pc(PF.stick)}  每次${ms(PF.stick, PF.dets)}
+` +
+    `畫光痕特效 ${pc(PF.draw)}  每幀${ms(PF.draw, PF.frames)}
+` +
+    `其他       ${pc(PF.misc)}  每幀${ms(PF.misc, PF.frames)}
+` +
+    `空閒       ${pc(el - busy)}`;
+  Object.assign(PF, { mp: 0, grab: 0, stick: 0, draw: 0, misc: 0, frames: 0, dets: 0, t0: t }); }
 const AN = document.createElement('canvas'), actx = AN.getContext('2d', { willReadFrequently: true });
 const fx = new OneEuro(1.4, 0.004), fy = new OneEuro(1.4, 0.004);
 
@@ -238,6 +260,7 @@ function detect(now) {
   const aw = Math.round(vw * s), ah = Math.round(vh * s);
   if (AN.width !== aw || AN.height !== ah) { AN.width = aw; AN.height = ah; }
   const res = landmarker.detectForVideo(video, performance.now());
+  const t1 = performance.now(); PF.mp += t1 - t0;
   const lms = res.landmarks || [], hd = res.handedness || res.handednesses || [];
   hands = lms.map((lm, k) => ({ lm, label: (hd[k] && hd[k][0] && hd[k][0].categoryName) || String(k), P: lm.map(p => [p.x * aw, p.y * ah]) }));
   hasHand = hands.length > 0;
@@ -245,7 +268,8 @@ function detect(now) {
   if (hasHand) {
     actx.drawImage(video, 0, 0, aw, ah);
     const img = actx.getImageData(0, 0, aw, ah);
-    tip = step(hands, img, now);
+    const t2 = performance.now(); PF.grab += t2 - t1;
+    tip = step(hands, img, now); PF.stick += performance.now() - t2;
   } else tip = step(hands, null, now);
   procMs = procMs * 0.9 + (performance.now() - t0) * 0.1;
   return tip ? [tip[0] / aw, tip[1] / ah] : null;
@@ -686,20 +710,23 @@ function drawSky(now) {
 function setStatus(t) { if (t !== statusTxt) { statusTxt = t; $('#status').textContent = t; } }
 function frame() {
   requestAnimationFrame(frame);
-  const now = performance.now() / 1000, raw = now - prevT, dt = Math.min(0.05, raw); prevT = now;
+  const tF = performance.now(), mp0 = PF.mp + PF.grab + PF.stick + PF.draw;
+  const now = tF / 1000, raw = now - prevT, dt = Math.min(0.05, raw); prevT = now;
   if (raw > 0 && raw < 0.5) { fpsA = fpsA * 0.95 + (1 / raw) * 0.05;   // 自動畫質：持續掉到 40 fps 以下改省電，回到 55 以上再恢復
     if (now - qT > 2) { if (!Q && fpsA < 40) { Q = 1; qT = now; } else if (Q && fpsA > 55) { Q = 0; qT = now; } } }
   if (SIM || practice) drawSky(now);
   else if (video.readyState >= 2) {
     ctx.clearRect(0, 0, W, H);   // 鏡頭畫面由底下的 <video> 直接顯示（調暗用 #dim），畫布只畫光痕和特效
-    if (landmarker && video.currentTime !== lastVT) { lastVT = video.currentTime;
+    if (landmarker && video.currentTime !== lastVT) { lastVT = video.currentTime; PF.dets++;
       const nt = detect(now); const tp = nt ? toScreen(nt[0], nt[1]) : null;
       if (!ptr) { WAND.tip = tp; if (tp) addTip(tp[0], tp[1], now, 'cam'); else gestureIdle(now); }
       setStatus(!hasHand ? '把握著棍子的手放進畫面' : WAND.mode === 'wand' ? '✨ 魔杖就緒！停一下 → 畫形狀 → 停一下' : WAND.mode === 'finger' ? '☝ 用食指當魔杖' : '看到手了，但還沒找到棍子'); }
   } else ctx.clearRect(0, 0, W, H);
+  const tD = performance.now();
   drawTrail(now, dt);
   drawFx(now, dt);
   if (WAND.tip) drawTip(WAND.tip[0], WAND.tip[1], now);
+  PF.draw += performance.now() - tD;
   if (debug && !SIM && WAND.dbg && AN.width) { const d = WAND.dbg, k = (p) => toScreen(p[0] / AN.width, p[1] / AN.height);
     const b = k(d.base), t = k(d.tip), F = k(d.F);
     ctx.strokeStyle = '#4ff0ff'; ctx.lineWidth = 3 * DPR; ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(t[0], t[1]); ctx.stroke();
@@ -709,6 +736,7 @@ function frame() {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of hd.lm) { const q = toScreen(p.x, p.y); x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
     const m = 10 * DPR; ctx.strokeStyle = '#ff5fd0'; ctx.lineWidth = 2 * DPR; ctx.strokeRect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m);
     ctx.fillStyle = '#ff5fd0'; ctx.font = `${13 * DPR}px system-ui`; ctx.fillText('手', x0 - m, y0 - m - 4 * DPR); }
+  PF.frames++; PF.misc += performance.now() - tF - (PF.mp + PF.grab + PF.stick + PF.draw - mp0); perfTick();
 }
 requestAnimationFrame(frame);
 
@@ -742,6 +770,10 @@ async function startCam(next) {
     else { facing = facing === 'user' ? 'environment' : 'user'; cons.facingMode = facing; } }
   stream = await navigator.mediaDevices.getUserMedia({ video: cons, audio: false });
   video.srcObject = stream; await video.play();
+  // 有些鏡頭不支援指定的解析度，會給出極小的畫面（例如 2×2）：改成不指定解析度重開
+  for (let i = 0; i < 20 && video.videoWidth < 160; i++) await new Promise(r => setTimeout(r, 50));
+  if (video.videoWidth < 160) { stream.getTracks().forEach(t => t.stop()); delete cons.width; delete cons.height;
+    stream = await navigator.mediaDevices.getUserMedia({ video: cons, audio: false }); video.srcObject = stream; await video.play(); }
   const fm = stream.getVideoTracks()[0].getSettings().facingMode;
   mirror = fm ? fm !== 'environment' : facing === 'user'; video.classList.toggle('mir', mirror);
   trail.length = 0; sparks.length = 0; WAND.rel = null; WAND.mode = 'none';
@@ -759,7 +791,7 @@ $('#go').onclick = async () => {
 };
 const tog = (id, f) => { const el = $(id); el.onclick = () => el.classList.toggle('on', f()); };
 tog('#bFinger', () => (fingerMode = !fingerMode));
-tog('#bDebug', () => (debug = !debug));
+tog('#bDebug', () => { debug = !debug; $('#perf').hidden = !debug; return debug; });
 document.addEventListener('visibilitychange', () => {   // 切到別的分頁或關掉螢幕：鏡頭暫停，不再辨識
   if (!stream) return; const on = !document.hidden; stream.getVideoTracks().forEach(t => (t.enabled = on)); if (on) video.play().catch(() => {}); else video.pause(); });
 $('#bCam').onclick = () => startCam(true).catch(e => setStatus('切換鏡頭失敗'));
@@ -768,7 +800,7 @@ if (SIM) {
   $('#start').style.display = 'none';
   window.__sim = { reset: () => Object.assign(WAND, { rel: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] }), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
     feed: (x, y, now, src) => addTip(x * W, y * H, now ?? performance.now() / 1000, src),
-    size: () => [W, H], trail, sparks, recognize, setAll: v => (SIM_ALL = v), cast, castFromGesture, gestureEnd, SPELLS, TEMPL, parts, FX };
+    size: () => [W, H], PF, trail, sparks, recognize, setAll: v => (SIM_ALL = v), cast, castFromGesture, gestureEnd, SPELLS, TEMPL, parts, FX };
 }
 if ('serviceWorker' in navigator && window.isSecureContext && !SIM) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
