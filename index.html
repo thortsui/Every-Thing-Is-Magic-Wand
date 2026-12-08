@@ -71,12 +71,12 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bBook">咒語書</button>
   <button class="chip on" id="bSound">音效</button>
   <button class="chip" id="bFinger" title="找不到棍子時，用食指指尖當杖尖">食指代替</button>
-  <button class="chip" id="bDebug" title="顯示找到的棍子">顯示偵測</button>
+  <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.2.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.2.1 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.2.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.2.1';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -695,7 +695,10 @@ function frame() {
     ctx.strokeStyle = '#4ff0ff'; ctx.lineWidth = 3 * DPR; ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(t[0], t[1]); ctx.stroke();
     ctx.fillStyle = '#4ff0ff'; ctx.beginPath(); ctx.arc(F[0], F[1], 5 * DPR, 0, 7); ctx.fill();
     ctx.font = `${12 * DPR}px system-ui`; ctx.fillText(`長 ${d.len.toFixed(0)}  連續 ${(d.fill * 100).toFixed(0)}%  ${procMs.toFixed(0)} ms`, 10 * DPR, 60 * DPR); }
-  if (debug && !SIM) for (const hd of hands) { ctx.fillStyle = '#ff5fd0'; for (const p of hd.lm) { const q = toScreen(p.x, p.y); ctx.fillRect(q[0] - 2 * DPR, q[1] - 2 * DPR, 4 * DPR, 4 * DPR); } }
+  if (debug && !SIM) for (const hd of hands) {   // 只框出「這是手」，不畫骨骼關節
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of hd.lm) { const q = toScreen(p.x, p.y); x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+    const m = 10 * DPR; ctx.strokeStyle = '#ff5fd0'; ctx.lineWidth = 2 * DPR; ctx.strokeRect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m);
+    ctx.fillStyle = '#ff5fd0'; ctx.font = `${13 * DPR}px system-ui`; ctx.fillText('手', x0 - m, y0 - m - 4 * DPR); }
 }
 requestAnimationFrame(frame);
 
