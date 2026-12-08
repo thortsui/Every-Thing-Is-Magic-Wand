@@ -60,13 +60,14 @@ const srv = http.createServer((q, r) => { let u = q.url.split('?')[0]; if (u.end
     for (let k = 0; k < 400; k++) {
       const s = scene(true, k % 2 === 1); if (!s.inside) continue; res.pos++;
       const t0 = performance.now(), f = S.findStick(s.img, s.lm, null); res.ms += performance.now() - t0;
+      { const g = f || S.findStick(s.img, s.lm, null); if (g) { const t1 = performance.now(), fn = S.findStick(s.img, s.lm, Math.atan2(s.tip[1] - g.F[1], s.tip[0] - g.F[0]), true); res.msN = (res.msN || 0) + performance.now() - t1; res.nN = (res.nN || 0) + 1; if (fn && Math.hypot(fn.tip[0] - s.tip[0], fn.tip[1] - s.tip[1]) <= Math.max(6, s.L * 0.1)) res.okN = (res.okN || 0) + 1; } }
       if (!f) { res.miss++; if (res.fails.length < 12) res.fails.push({ k, why: 'miss', sw: +s.sw.toFixed(1), hs: +s.hs.toFixed(0) }); continue; }
       const e = Math.hypot(f.tip[0] - s.tip[0], f.tip[1] - s.tip[1]);
       if (e <= Math.max(6, s.L * 0.1)) res.ok++; else if (e <= s.L * 0.3) res.near++; else { res.wrong++; if (res.fails.length < 12) res.fails.push({ k, why: 'wrong', err: +e.toFixed(0), L: +s.L.toFixed(0) }); }
     }
     for (let k = 0; k < 200; k++) { const s = scene(false, k % 2 === 1); res.neg++; if (S.findStick(s.img, s.lm, null)) res.fp++; }
     res.cross = 0; res.crossFp = 0; for (let k = 0; k < 100; k++) { const s = scene(false, false, true); res.cross++; if (S.findStick(s.img, s.lm, null)) res.crossFp++; }
-    res.ms = +(res.ms / res.pos).toFixed(2);
+    res.ms = +(res.ms / res.pos).toFixed(2); res.msN = +(res.msN / res.nN).toFixed(2); res.narrow = `已鎖定時（只找原方向附近）：${res.okN}/${res.nN} 杖尖正確，每幀 ${res.msN} ms`;
     // ── 連續畫面：固定背景、手一邊移動一邊轉 ──
     function seq(withStick, nF) {
       const bg = new OffscreenCanvas(W, H), gb = bg.getContext('2d');
