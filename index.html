@@ -60,6 +60,7 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
     <li>讓整隻手和棍子都進到鏡頭畫面</li>
     <li>揮動它，杖尖劃過的半空中會留下發亮的痕跡</li>
     <li>畫出圓圈、三角形、閃電、螺旋……就會施放不同的咒語</li>
+    <li>也可以直接喊出咒語：「發爾」（Fire）、「艾斯」（Ice）、「桑德」（Thunder）……</li>
   </ul>
   <button class="btn" id="go">開始（開啟鏡頭）</button>
   <div class="row"><button class="btn sm" id="practice">用手指／滑鼠練習</button><button class="btn sm" id="book1">咒語書</button></div>
@@ -68,18 +69,20 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
 <div id="status"></div>
 <div id="spell"><div class="nm"></div><div class="zh"></div></div>
 <div id="book" hidden><div class="panel"><h2>咒語書</h2>
-  <p class="tip">揮杖前先停一下，畫完一個形狀再停一下（約半秒），咒語就會放出來。<br>用手指／滑鼠畫的話，放開就放咒語。綠點是建議的起點，從哪裡開始、往哪個方向畫都可以。</p>
+  <p class="tip">揮杖前先停一下，畫完一個形狀再停一下（約半秒），咒語就會放出來；也可以按「語音施咒」，直接喊出咒語（照著中文字用英文發音喊）。<br>用手指／滑鼠畫的話，放開就放咒語。綠點是建議的起點，從哪裡開始、往哪個方向畫都可以。</p>
   <div id="bookList"></div><button class="btn sm" id="bookClose">關閉</button></div></div>
 <div id="tools">
   <button class="chip" id="bBook">咒語書</button>
   <button class="chip on" id="bSound">音效</button>
+  <button class="chip" id="bVoice" title="喊出咒語（例如「發爾」＝Fire）就放咒語">語音施咒</button>
+  <button class="chip" id="bMode" title="精準：用手部模型找手；快速（實驗中）：直接找圓圓的拳頭和上面的棍子，不用手部模型，比較省電">偵測：精準</button>
   <button class="chip" id="bFinger" title="找不到棍子時，用食指指尖當杖尖">食指代替</button>
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.3.1 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.4.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.3.1';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.4.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -97,7 +100,7 @@ $('#ver').onclick = () => location.reload();
    4. 沿著候選直線從手往外走，連續是稜線的長度就是棍子；走到哪裡斷掉，那裡就是杖尖。兩邊都走，比較長的那頭是杖尖。 */
 const AMAX = 320;                 // 分析用小畫面的最長邊
 const RT = 40;                    // 稜線門檻：中間和兩側的 RGB 差（三色相加）都要超過這個
-const SIDE = [2.5, 4.5, 7];       // 兩側取樣距離（對應細、中、粗的棍子）
+const SIDE = [2.5, 5, 9];         // 兩側取樣距離（對應細、中、粗的棍子；手靠近鏡頭時棍子在畫面上會變粗）
 const ORI = [0, 45, 90, 135].map(a => a * Math.PI / 180);   // 四個方向的稜線
 const OFF = ORI.map(a => SIDE.map(s => [Math.round(-Math.sin(a) * s), Math.round(Math.cos(a) * s)]));
 const TB = 90, TSTEP = Math.PI / TB;                          // 投票的角度格：2°
@@ -109,27 +112,44 @@ const angDiff180 = (a, b) => { let d = Math.abs(a - b) % Math.PI; return d > Mat
 function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時只找上一幀棍子方向附近（±0.5 rad），省時間
   const w = img.width, h = img.height, D = img.data;
   if (ridgeO.length < w * h) { ridgeO = new Uint8Array(w * h); maskA = new Uint8Array(w * h); }
-  const P = lm.map(p => [p.x * w, p.y * h]);
-  const hs = Math.hypot(P[0][0] - P[9][0], P[0][1] - P[9][1]);   // 手的大小：手腕到中指根部
+  const HB = Array.isArray(lm) ? null : lm;   // 快速模式：lm 是 findFists 找到的拳頭 { F, hs, cells, gw, armA }
+  const P = HB ? null : lm.map(p => [p.x * w, p.y * h]);
+  const hs = HB ? HB.hs : Math.hypot(P[0][0] - P[9][0], P[0][1] - P[9][1]);   // 手的大小：手腕到中指根部
   if (hs < 10) return null;
-  let Fx = 0, Fy = 0; for (const i of [5, 9, 13, 17, 6, 10, 14, 18]) { Fx += P[i][0]; Fy += P[i][1]; } Fx /= 8; Fy /= 8;   // 拳心（棍子穿過的地方）
-  const R = Math.min(hs * 6.5, Math.max(w, h)), M = 8;
+  let Fx = 0, Fy = 0;
+  if (HB) { Fx = HB.F[0]; Fy = HB.F[1]; } else { for (const i of [5, 9, 13, 17, 6, 10, 14, 18]) { Fx += P[i][0]; Fy += P[i][1]; } Fx /= 8; Fy /= 8; }   // 拳心（棍子穿過的地方）
+  const R = Math.min(hs * 6.5, Math.max(w, h)), M = 11;   // M：邊緣留白（兩側取樣最遠 10 像素）
   const x0 = Math.max(M, Math.floor(Fx - R)), x1 = Math.min(w - 1 - M, Math.ceil(Fx + R)), y0 = Math.max(M, Math.floor(Fy - R)), y1 = Math.min(h - 1 - M, Math.ceil(Fy + R));
   if (x1 <= x0 || y1 <= y0) return null;
   for (let y = y0; y <= y1; y++) maskA.fill(0, y * w + x0, y * w + x1 + 1);
   const stamp = (cx, cy, r) => { const r2 = r * r;
     for (let y = Math.max(y0, Math.floor(cy - r)); y <= Math.min(y1, Math.ceil(cy + r)); y++)
       for (let x = Math.max(x0, Math.floor(cx - r)); x <= Math.min(x1, Math.ceil(cx + r)); x++) { const dx = x - cx, dy = y - cy; if (dx * dx + dy * dy <= r2) maskA[y * w + x] = 1; } };
-  for (const [a, b] of BONES) for (let k = 0; k <= 4; k++) { const t = k / 4; stamp(P[a][0] + (P[b][0] - P[a][0]) * t, P[a][1] + (P[b][1] - P[a][1]) * t, hs * 0.2); }
-  let Cx = 0, Cy = 0; for (const i of [0, 5, 9, 13, 17]) { Cx += P[i][0]; Cy += P[i][1]; } stamp(Cx / 5, Cy / 5, hs * 0.45);   // 手掌
-  const UM = Math.ceil(hs * 0.55), UB = 2 * UM + 1;   // 直線離拳心多遠內才算（棍子是從拳頭穿出來的）
+  if (HB) { for (const c of HB.cells) { const gx = c % HB.gw, gy = (c / HB.gw) | 0;   // 拳頭那團膚色格子（每格 GS×GS，往外多蓋 1 像素）
+      for (let y = Math.max(y0, gy * GS - 1); y <= Math.min(y1, gy * GS + GS); y++) for (let x = Math.max(x0, gx * GS - 1); x <= Math.min(x1, gx * GS + GS); x++) maskA[y * w + x] = 1; }
+    // 和拳頭連在一起的膚色（拇指、手指、前臂；3 倍半徑內）逐點蓋掉、往外多蓋 2 像素：從拳頭那團格子的膚色像素開始往外長
+    const rr = HB.r * 3, ya = Math.max(y0, Math.floor(Fy - rr)), yb = Math.min(y1, Math.ceil(Fy + rr)), xa = Math.max(x0, Math.floor(Fx - rr)), xb = Math.min(x1, Math.ceil(Fx + rr)), bw = xb - xa + 1;
+    if (seen.length < bw * (yb - ya + 1)) seen = new Uint8Array(bw * (yb - ya + 1)); else seen.fill(0, 0, bw * (yb - ya + 1));
+    const st = [];
+    for (const c of HB.cells) { const x = (c % HB.gw) * GS + 2, y = ((c / HB.gw) | 0) * GS + 2; if (x >= xa && x <= xb && y >= ya && y <= yb && isSkin(D, (y * w + x) * 4)) { seen[(y - ya) * bw + x - xa] = 1; st.push(x, y); } }
+    let ax = 0, ay = 0, na = 0; const far2 = (HB.r * 1.6) ** 2;
+    while (st.length) { const y = st.pop(), x = st.pop();
+      const ddx = x - Fx, ddy = y - Fy; if (ddx * ddx + ddy * ddy > far2) { ax += ddx; ay += ddy; na++; }   // 離拳心比較遠的膚色＝前臂（「下面」）
+      for (let yy = Math.max(y0, y - 2); yy <= Math.min(y1, y + 2); yy++) maskA.fill(1, yy * w + Math.max(x0, x - 2), yy * w + Math.min(x1, x + 2) + 1);
+      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) { if (nx < xa || nx > xb || ny < ya || ny > yb) continue; const q = (ny - ya) * bw + nx - xa;
+        if (seen[q]) continue; seen[q] = 1; if (isSkin(D, (ny * w + nx) * 4)) st.push(nx, ny); } }
+    HB.armP = na > HB.r * HB.r * 0.6 ? Math.atan2(ay, ax) : null; }
+  else {
+    for (const [a, b] of BONES) for (let k = 0; k <= 4; k++) { const t = k / 4; stamp(P[a][0] + (P[b][0] - P[a][0]) * t, P[a][1] + (P[b][1] - P[a][1]) * t, hs * 0.2); }
+    let Cx = 0, Cy = 0; for (const i of [0, 5, 9, 13, 17]) { Cx += P[i][0]; Cy += P[i][1]; } stamp(Cx / 5, Cy / 5, hs * 0.45); }   // 手掌
+  const UM = Math.ceil(HB ? HB.r * 1.5 : hs * 0.55), UB = 2 * UM + 1;   // 快速模式：拳頭「最胖」的地方常在手掌，棍子從拳頭邊緣穿出，所以放寬   // 直線離拳心多遠內才算（棍子是從拳頭穿出來的）
   if (acc.length < TB * UB) acc = new Float32Array(TB * UB); else acc.fill(0, 0, TB * UB);
   for (let y = y0; y <= y1; y++) ridgeO.fill(255, y * w + x0, y * w + x1 + 1);   // 255＝還沒算
   // 稜線強度：中間和兩側比（offs＝三種粗細的兩側位置），取最強的那個粗細
   const ridgeVal = (i, offs) => { if (maskA[i]) return 0;
     const c = i * 4, cr = D[c], cg = D[c + 1], cb = D[c + 2];
     let best = 0;
-    for (let k = 0; k < 3; k++) { const ox = offs[k][0], oy = offs[k][1];
+    for (let k = 0; k < offs.length; k++) { const ox = offs[k][0], oy = offs[k][1];
       const l = (i + oy * w + ox) * 4, r = (i - oy * w - ox) * 4;
       // 每個顏色分開看：中間要「比兩側都亮」或「比兩側都暗」才算（色塊交界那排過渡色的像素不算）
       let v = 0, a = cr - D[l], q = cr - D[r];
@@ -152,6 +172,7 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
   for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2) {
     const dx = x - Fx, dy = y - Fy;
     if (NW) { const al = dx * nc + dy * ns, pp = Math.abs(dy * nc - dx * ns); if (pp > Math.max(0, al) * NT + hs * 0.6) continue; }   // 只看上一幀棍子方向的扇形
+    else if (HB && motOK && !movingAt(x, y, HB.gw)) continue;   // 快速模式、還沒鎖定：只看有在動的地方
     const o = ridgeAt(y * w + x); if (!o) continue; nr++;
     const cb0 = (o - 1) * 22.5;   // 這個稜線的方向（以 2° 一格算）
     for (let k = -12; k <= 12; k++) { const t = ((Math.round(cb0) + k) % TB + TB) % TB; if (NW && !okT[t]) continue;
@@ -164,11 +185,11 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
     if (bi < 0 || bv < hs * 0.15) break;
     const t = Math.floor(bi / UB), u = bi % UB - UM; peaks.push([t, u, bv]);
     for (let dt = -4; dt <= 4; dt++) { const tt = ((t + dt) % TB + TB) % TB; for (let du = -4; du <= 4; du++) { const uu = u + du; if (uu >= -UM && uu <= UM) acc[tt * UB + uu + UM] = 0; } } }
-  const all = [], armA = Math.atan2(P[0][1] - Fy, P[0][0] - Fx);
+  const all = [], armA = HB ? (HB.armP ?? HB.armA) : Math.atan2(P[0][1] - Fy, P[0][0] - Fx);
   const maxGap = Math.max(4, hs * 0.15), startWin = hs * 0.35, minLen = Math.max(12, hs * 0.7);
   // 從手沿著直線往一個方向走：回傳連續稜線的起點、終點，以及是不是一路走到畫面（搜尋範圍）邊緣
   const march = (Qx, Qy, dx, dy, nx, ny, offs) => {
-    let s = 0, exited = false, exitS = 0, first = -1, last = -1, gap = 0, n = 0, edge = false;
+    let s = 0, exited = false, exitS = 0, first = -1, last = -1, gap = 0, n = 0, edge = false, mr = 0, mg = 0, mb = 0;   // m*：目前為止棍子的顏色（慢慢更新）
     for (;;) {
       const x = Qx + dx * s, y = Qy + dy * s, ix = Math.round(x), iy = Math.round(y);
       if (ix < x0 || ix > x1 || iy < y0 || iy > y1) { edge = first >= 0; break; }
@@ -178,7 +199,12 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
       let hit = false;
       for (const q of [0, 1, -1]) { const jx = Math.round(x + nx * q), jy = Math.round(y + ny * q);
         if (jx < x0 || jx > x1 || jy < y0 || jy > y1) continue;
-        if (ridgeVal(jy * w + jx, offs) >= RT * 0.85) { hit = true; break; } }   // 只看和這條直線同方向的稜線（穿過別的線的交叉點也不會斷）
+        const j = jy * w + jx; if (ridgeVal(j, offs) < RT * 0.85) continue;   // 只看和這條直線同方向的稜線（穿過別的線的交叉點也不會斷）
+        // 顏色要和前面的棍子差不多：棍子走完之後，背景紋理裡剛好排成一直線的稜線不算（杖尖才不會量得太長）
+        const c = j * 4, r = D[c], g = D[c + 1], b = D[c + 2];
+        if (n >= 4 && Math.abs(r - mr) + Math.abs(g - mg) + Math.abs(b - mb) > 110) continue;
+        if (n === 0) { mr = r; mg = g; mb = b; } else { const a = n < 4 ? 1 / (n + 1) : 0.15; mr += (r - mr) * a; mg += (g - mg) * a; mb += (b - mb) * a; }
+        hit = true; break; }
       if (hit) { if (first < 0) first = s; last = s; n++; gap = 0; }
       else if (first < 0) { if (s - exitS > startWin) break; }
       else if (++gap > maxGap) break;
@@ -195,10 +221,12 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
     if (runs[0].edge && runs[1].edge && runs[0].len > hs && runs[1].len > hs) continue;
     for (let k = 0; k < 2; k++) { const r = runs[k], sg = k ? -1 : 1;
       if (r.first < 0 || r.len < minLen || r.fill < 0.65) continue;
+      if (HB && r.edge) continue;                                // 快速模式：一路延伸到畫面邊緣的線（看不到杖尖，多半是背景的縫、桌邊）不算
       const ang = Math.atan2(dy * sg, dx * sg);
       let da = Math.abs(ang - armA) % (2 * Math.PI); if (da > Math.PI) da = 2 * Math.PI - da;
-      if (da < 0.52) continue;                                   // 往手腕方向（沿著前臂）伸出去的不算
+      if (armA != null && da < (HB ? 1.2 : 0.52)) continue;      // 往手腕方向（沿著前臂）伸出去的不算（快速模式：棍子在拳頭「上面」，前臂在「下面」，放寬到 ±70°）
       let score = r.len * r.fill;
+      if (HB && Math.sin(ang) < -0.3) score *= 1.15;            // 快速模式：棍子通常在拳頭上方
       if (prevAng != null) { let d = Math.abs(ang - prevAng) % (2 * Math.PI); if (d > Math.PI) d = 2 * Math.PI - d; if (NW && d > 0.6) continue; if (d < 0.45) score *= 1.3; }
       all.push({ score, len: r.len, fill: r.fill, ang, hs, edge: r.edge, F: [Fx, Fy], nr, tip: [Qx + dx * sg * r.last, Qy + dy * sg * r.last], base: [Qx + dx * sg * r.first, Qy + dy * sg * r.first] });
     }
@@ -210,6 +238,112 @@ function findStick(img, lm, prevAng, narrow) {   // narrow：已鎖定魔杖時�
   if (!alts.length) return null;
   alts[0].alts = alts;
   return alts[0];
+}
+
+/* ───────────── 快速模式：不用手部模型，直接找「圓圓的拳頭」 ─────────────
+   手握棍子時，畫面上一定是「一團圓圓的膚色（拳頭）＋從裡面穿出來的直棍」。
+   1. 分析畫面切成 4×4 的格子，每格取 4 個點看是不是膚色（YCrCb），過半算膚色格。
+   2. 膚色格做距離轉換：離邊緣最遠的那格就是這團膚色「最胖」的地方＝拳心，距離＝拳頭半徑。
+   3. 同一團裡離拳心很遠的格子（前臂）決定手臂方向。之後照原本的方法，從拳心找穿出來的直棍。 */
+const GS = 4;
+function isSkin(D, i) { const r = D[i], g = D[i + 1], b = D[i + 2];   // 膚色（YCrCb 範圍）
+  const Y = 0.299 * r + 0.587 * g + 0.114 * b, cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b, cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+  return Y > 40 && cr >= 135 && cr <= 175 && cb >= 77 && cb <= 127; }
+let seen = new Uint8Array(0), skinG = new Uint8Array(0), dtG = new Uint16Array(0), labG = new Int32Array(0);
+// 動的地方：和上一幀比，每格（4×4）有沒有明顯變色。背景不會動，揮動的手和棍子會動 → 找棍子時只看有動的地方，背景紋理就不會被當成棍子
+let motG = new Uint8Array(0), motOK = false, prevD = null, lastImg = null;
+function motionUpdate(img) {
+  if (img === lastImg) return; lastImg = img;
+  const w = img.width, h = img.height, D = img.data, gw = Math.ceil(w / GS), gh = Math.ceil(h / GS), n = gw * gh;
+  if (motG.length < n) motG = new Uint8Array(n);
+  if (!prevD || prevD.length !== D.length) { prevD = new Uint8ClampedArray(D); motOK = false; return; }
+  let cnt = 0;
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) { let m = 0;
+    for (const dy of [1, 3]) for (const dx of [1, 3]) { const x = gx * GS + dx, y = gy * GS + dy; if (x >= w || y >= h) continue; const i = (y * w + x) * 4;
+      if (Math.abs(D[i] - prevD[i]) + Math.abs(D[i + 1] - prevD[i + 1]) + Math.abs(D[i + 2] - prevD[i + 2]) > 45) m = 1; }
+    motG[gy * gw + gx] = m; cnt += m; }
+  // 整個畫面都在動（手持手機晃動）或完全沒動：這招不能用
+  motOK = cnt > n * 0.002 && cnt < n * 0.35;
+  prevD.set(D);
+}
+const movingAt = (x, y, gw) => { const gx = (x / GS) | 0, gy = (y / GS) | 0;   // 這一格或旁邊的格子有在動
+  for (let yy = gy - 1; yy <= gy + 1; yy++) for (let xx = gx - 1; xx <= gx + 1; xx++) { const k = yy * gw + xx; if (k >= 0 && k < motG.length && motG[k]) return true; } return false; };
+function findFists(img) {
+  motionUpdate(img);
+  const w = img.width, h = img.height, D = img.data, gw = Math.ceil(w / GS), gh = Math.ceil(h / GS), n = gw * gh;
+  if (skinG.length < n) { skinG = new Uint8Array(n); dtG = new Uint16Array(n); labG = new Int32Array(n); }
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) { let c = 0;
+    for (const dy of [1, 3]) for (const dx of [1, 3]) { const x = gx * GS + dx, y = gy * GS + dy; if (x >= w || y >= h) continue;
+      if (isSkin(D, (y * w + x) * 4)) c++; }
+    skinG[gy * gw + gx] = c >= 3 ? 1 : 0; }
+  // 距離轉換（3-4 chamfer，畫面外當成非膚色）
+  const at = (x, y) => (x < 0 || y < 0 || x >= gw || y >= gh) ? 0 : dtG[y * gw + x];
+  for (let k = 0; k < n; k++) dtG[k] = skinG[k] ? 60000 : 0;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const k = y * gw + x; if (!dtG[k]) continue;
+    dtG[k] = Math.min(dtG[k], at(x - 1, y) + 3, at(x, y - 1) + 3, at(x - 1, y - 1) + 4, at(x + 1, y - 1) + 4); }
+  for (let y = gh - 1; y >= 0; y--) for (let x = gw - 1; x >= 0; x--) { const k = y * gw + x; if (!dtG[k]) continue;
+    dtG[k] = Math.min(dtG[k], at(x + 1, y) + 3, at(x, y + 1) + 3, at(x + 1, y + 1) + 4, at(x - 1, y + 1) + 4); }
+  // 連在一起的膚色格分成一團一團
+  labG.fill(-1, 0, n); const out = [], st = [];
+  for (let k0 = 0; k0 < n; k0++) { if (!skinG[k0] || labG[k0] >= 0) continue;
+    const cells = []; let best = k0; labG[k0] = out.length; st.push(k0);
+    while (st.length) { const k = st.pop(); cells.push(k); if (dtG[k] > dtG[best]) best = k; const x = k % gw, y = (k / gw) | 0;
+      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) { if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue; const q = ny * gw + nx; if (skinG[q] && labG[q] < 0) { labG[q] = labG[k0]; st.push(q); } } }
+    const rc = dtG[best] / 3;   // 拳頭半徑（格）
+    if (cells.length < 6 || rc < 2) { out.push(null); continue; }
+    const bx = best % gw, by = (best / gw) | 0;
+    let ax = 0, ay = 0, na = 0; for (const k of cells) { const dx = k % gw - bx, dy = ((k / gw) | 0) - by; if (dx * dx + dy * dy > (2.2 * rc) ** 2) { ax += dx; ay += dy; na++; } }
+    out.push({ F: [(bx + 0.5) * GS, (by + 0.5) * GS], r: rc * GS, hs: rc * GS * FIST_K, cells, gw, area: cells.length, armA: na >= cells.length * 0.15 ? Math.atan2(ay, ax) : null });
+  }
+  return out.filter(Boolean).sort((a, b) => b.r - a.r).slice(0, 3);
+}
+const FIST_K = 2.0;   // 手的大小（手腕到中指根部）≈ 拳頭內切圓半徑 × 2
+const angD = (a, b) => { let d = Math.abs(a - b) % (2 * Math.PI); return d > Math.PI ? 2 * Math.PI - d : d; };
+// 快速模式的追蹤：杖尖記成「拳心＋（向量 × 拳頭大小）」；鎖定前要確認棍子跟著拳頭動、杖尖不是留在原地
+function stepBlob(fs, img, now) {
+  const dets = []; let top = null;
+  let nearW = null;
+  if (WAND.mode === 'wand' && WAND.bF) { let bd = Infinity; for (const f of fs) { const d = D2(f.F, WAND.bF); if (d < Math.max(f.hs, WAND.bHs) * 1.5 && d < bd) { bd = d; nearW = f; } } }
+  for (const f of fs) { const mine = f === nearW;
+    const r = findStick(img, f, mine ? WAND.ang : null, mine && now - WAND.lastDet < 0.2); if (!r) continue;
+    if (!top || r.score > top.score) top = r;
+    for (const c of r.alts) dets.push({ r: c, f }); }
+  WAND.dbg = top;
+  let held = false;
+  if (WAND.mode === 'wand' && nearW) {
+    let m = null, md = Infinity;
+    for (const d of dets) if (d.f === nearW) { const da = angD(d.r.ang, WAND.ang), ev = WAND.bV ? D2([(d.r.tip[0] - nearW.F[0]) / nearW.hs, (d.r.tip[1] - nearW.F[1]) / nearW.hs], WAND.bV) : 0;
+      if (da < 0.6 && (ev < 0.9 || da < 0.2) && da + ev * 0.3 < md) { md = da + ev * 0.3; m = d; } }
+    if (m) { const v = [(m.r.tip[0] - nearW.F[0]) / nearW.hs, (m.r.tip[1] - nearW.F[1]) / nearW.hs];
+      WAND.bV = WAND.bV ? lerp2(WAND.bV, v, 0.6) : v; WAND.ang = m.r.ang; WAND.lastDet = now; WAND.dbg = m.r; held = true; }
+    WAND.bF = nearW.F; WAND.bHs = nearW.hs;
+  }
+  const cands = WAND.cands.filter(c => now - c.t < 0.5), used = new Set();
+  for (const c of cands) {
+    let m = null, me = Infinity;
+    // 配對：同一個拳頭附近、方向接近，而且杖尖「跟著拳頭動」或「留在原地」其中一種說得通
+    for (const d of dets) { if (used.has(d)) continue; const h = d.f.hs, dF = D2(d.f.F, c.F), da = angD(d.r.ang, c.ang);
+      if (dF > h * 1.2 || da > 0.5) continue;
+      const eA = Math.abs(D2(d.r.tip, d.f.F) - Math.hypot(c.v[0], c.v[1])), eS = D2(d.r.tip, c.tip), e = Math.min(eA, eS) / h + da * 0.5;   // 棍子會跟著手轉，所以「黏在拳頭上」看杖尖到拳心的距離
+      if (Math.min(eA, eS) < h * 0.6 && e < me) { me = e; m = d; } }
+    if (!m) continue;
+    used.add(m); c.t = now; c.n++;
+    const h = m.f.hs, v = [m.r.tip[0] - m.f.F[0], m.r.tip[1] - m.f.F[1]];
+    c.sA += Math.abs(Math.hypot(v[0], v[1]) - Math.hypot(c.v[0], c.v[1])); c.sS += D2(m.r.tip, c.tip);   // 累計：當成「黏在拳頭上」（長度不變）的誤差、當成「留在原地」的誤差
+    c.F = m.f.F; c.ang = m.r.ang; c.v = v; c.tip = m.r.tip;
+    const mvF = D2(m.f.F, c.F0);
+    if (mvF < h * 0.8) continue;                                  // 拳頭還沒動夠，繼續等
+    c.done = true;
+    // 拳頭動夠了：杖尖一路都比較像「黏在拳頭上」（不是留在原地的背景線）、夠長 → 是魔杖
+    if (c.n >= 4 && c.sA < c.sS * 0.4 && D2(m.r.tip, c.tip0) > mvF * 0.5 && m.r.len >= h * 0.9 && !(WAND.mode === 'wand' && now - WAND.lastDet < 0.3)) {
+      WAND.mode = 'wand'; WAND.bF = m.f.F; WAND.bHs = h; WAND.bV = [(m.r.tip[0] - m.f.F[0]) / h, (m.r.tip[1] - m.f.F[1]) / h]; WAND.ang = m.r.ang; WAND.lastDet = now; held = true; nearW = m.f;
+      if (SIM) (WAND.locks = WAND.locks || []).push({ t: +now.toFixed(2), sA: +c.sA.toFixed(1), sS: +c.sS.toFixed(1), mv: +mvF.toFixed(1), h: +h.toFixed(1), len: m.r.len }); }
+  }
+  WAND.cands = cands.filter(c => !c.done);
+  for (const d of dets) if (!used.has(d) && WAND.cands.length < 8 && !(held && d.f === nearW && angD(d.r.ang, WAND.ang) < 0.5))
+    WAND.cands.push({ F0: d.f.F, F: d.f.F, tip0: d.r.tip, tip: d.r.tip, v: [d.r.tip[0] - d.f.F[0], d.r.tip[1] - d.f.F[1]], ang: d.r.ang, t: now, n: 1, sA: 0, sS: 0 });
+  if (WAND.mode === 'wand' && now - WAND.lastDet < HOLD && WAND.bV) { const F = nearW ? nearW.F : WAND.bF, hs = nearW ? nearW.hs : WAND.bHs; return [F[0] + WAND.bV[0] * hs, F[1] + WAND.bV[1] * hs]; }
+  WAND.mode = 'none'; return null;
 }
 
 // 杖尖記在「手的座標」裡（棍子握在手上，跟著手一起動）：揮太快、棍子糊掉找不到時，靠手的位置推算杖尖
@@ -229,7 +363,8 @@ class OneEuro { constructor(mc, beta) { this.mc = mc; this.beta = beta; this.x =
 const WAND = { rel: null, label: null, lastDet: -1e9, streak: 0, ang: null, dbg: null, tip: null, mode: 'none', cands: [] };
 const HOLD = 0.8;                 // 找不到棍子時，靠手推算杖尖最多多久（秒）
 let fingerMode = false, debug = false, landmarker = null, stream = null, mirror = true, facing = 'user', lastVT = -1, procMs = 0;
-let hands = [], hasHand = false;
+let hands = [], hasHand = false, fists = [];
+let DET = 'hand';   // 偵測方式：fast＝快速（找圓圓的拳頭，不用手部模型）；hand＝精準（MediaPipe 手部模型）
 // 效能統計：每一秒算一次各部分佔了多少時間（顯示偵測時左上角顯示）
 const PF = { mp: 0, grab: 0, stick: 0, draw: 0, misc: 0, frames: 0, dets: 0, t0: performance.now(), last: null };
 function perfTick() { const t = performance.now(), el = t - PF.t0; if (el < 1000) return;
@@ -259,6 +394,14 @@ function detect(now) {
   const vw = video.videoWidth, vh = video.videoHeight, s = AMAX / Math.max(vw, vh);
   const aw = Math.round(vw * s), ah = Math.round(vh * s);
   if (AN.width !== aw || AN.height !== ah) { AN.width = aw; AN.height = ah; }
+  if (DET === 'fast') {   // 快速模式：不跑手部模型
+    actx.drawImage(video, 0, 0, aw, ah);
+    const img = actx.getImageData(0, 0, aw, ah);
+    const t1 = performance.now(); PF.grab += t1 - t0;
+    fists = findFists(img); hands = []; hasHand = fists.length > 0;
+    const tip = stepBlob(fists, img, now); PF.stick += performance.now() - t1;
+    return tip ? [tip[0] / aw, tip[1] / ah] : null; }
+  fists = [];
   const res = landmarker.detectForVideo(video, performance.now());
   const t1 = performance.now(); PF.mp += t1 - t0;
   const lms = res.landmarks || [], hd = res.handedness || res.handednesses || [];
@@ -499,13 +642,14 @@ function boltPts(a, b, disp, depth) { if (depth === 0) return [a, b];
   return boltPts(a, m, disp / 2, depth - 1).concat(boltPts(m, b, disp / 2, depth - 1).slice(1)); }
 
 const SPELLS = {
-  circle: { name: 'Solvira', zh: '光環護盾', shape: '圓圈', desc: '金色符文光環在你面前展開', col: [255, 210, 100] },
-  zigzag: { name: 'Fulgrath', zh: '雷霆閃電', shape: '閃電／Z 字', desc: '閃電從杖尖向四面八方劈出', col: [170, 150, 255] },
-  triangle: { name: 'Pyrenth', zh: '烈焰', shape: '三角形', desc: '熊熊火焰往上竄起', col: [255, 120, 40] },
-  spiral: { name: 'Vortessa', zh: '旋風', shape: '螺旋', desc: '捲起旋轉的風，最後向外炸開', col: [120, 255, 180] },
-  line: { name: 'Sagittara', zh: '光之箭', shape: '直線', desc: '光箭沿著你畫的方向飛出去', col: [255, 245, 200] },
-  vee: { name: 'Floressa', zh: '花瓣雨', shape: 'V 字（打勾）', desc: '花瓣從天空飄落下來', col: [255, 140, 190] },
-  square: { name: 'Crysvell', zh: '冰晶爆裂', shape: '方形', desc: '冰晶碎片和雪花向外炸開', col: [150, 215, 255] },
+  // en：要喊的英文咒語（遊戲也用英文唸出來）；tr：英文發音寫成中文字（照著喊）；words：語音辨識可能聽成的字
+  circle: { en: 'Shield', tr: '希爾德', words: ['shield', 'shields', 'sheild', 'shielded', 'field'], zh: '光環護盾', shape: '圓圈', desc: '金色符文光環在你面前展開', col: [255, 210, 100] },
+  zigzag: { en: 'Thunder', tr: '桑德', words: ['thunder', 'thunders', 'sunder', 'thunderbolt'], zh: '雷霆閃電', shape: '閃電／Z 字', desc: '閃電從杖尖向四面八方劈出', col: [170, 150, 255] },
+  triangle: { en: 'Fire', tr: '發爾', words: ['fire', 'fires', 'fired', 'fyre', 'fireball'], zh: '烈焰', shape: '三角形', desc: '熊熊火焰往上竄起', col: [255, 120, 40] },
+  spiral: { en: 'Tornado', tr: '托內多', words: ['tornado', 'tornadoes', 'tornados'], zh: '旋風', shape: '螺旋', desc: '捲起旋轉的風，最後向外炸開', col: [120, 255, 180] },
+  line: { en: 'Arrow', tr: '艾羅', words: ['arrow', 'arrows', 'aero', 'harrow'], zh: '光之箭', shape: '直線', desc: '光箭沿著你畫的方向飛出去', col: [255, 245, 200] },
+  vee: { en: 'Flower', tr: '弗勞爾', words: ['flower', 'flowers', 'flour', 'flours'], zh: '花瓣雨', shape: 'V 字（打勾）', desc: '花瓣從天空飄落下來', col: [255, 140, 190] },
+  square: { en: 'Ice', tr: '艾斯', words: ['ice', 'ices', 'icy'], zh: '冰晶爆裂', shape: '方形', desc: '冰晶碎片和雪花向外炸開', col: [150, 215, 255] },
 };
 const BOOK_ORDER = ['circle', 'triangle', 'square', 'zigzag', 'spiral', 'vee', 'line'];
 
@@ -640,15 +784,42 @@ const SFX = {
   fail: () => { noise(0.35, 'lowpass', 900, 180, 0.15); tone(220, 110, 0.3, 'triangle', 0.04); },
 };
 function say(t) { if (!soundOn || !window.speechSynthesis) return;
-  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = 0.85; u.pitch = 0.85; speechSynthesis.speak(u); } catch (e) {} }
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = 0.85; u.pitch = 0.85; speechSynthesis.speak(u); sayUntil = performance.now() / 1000 + 1.5; } catch (e) {} }
+
+/* ── 語音施咒：喊出英文咒語（Fire＝發爾）就放咒語，放在杖尖的位置 ──
+   用瀏覽器的語音辨識（英文）；遊戲自己唸咒語的時候和剛唸完 1.5 秒內聽到的不算（不然會自己觸發自己） */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let voiceOn = false, rec = null, sayUntil = 0, lastVoice = { id: null, t: -1e9 };
+function matchSpell(text) {
+  const ws = ' ' + text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  for (const id of BOOK_ORDER) if (SPELLS[id].words.some(w => ws.includes(' ' + w + ' '))) return id;
+  return null; }
+function voiceCast(id, now) {
+  if (now < sayUntil || (lastVoice.id === id && now - lastVoice.t < 1.5) || (now >= lastCast.t && now - lastCast.t < 0.6)) return false;
+  lastVoice = { id, t: now };
+  // 位置：杖尖（剛剛還有的話），不然畫面中間偏上；光之箭往杖尖最近移動的方向射，沒有就往上
+  const tp = WAND.tip || (lastTip && now - lastTip.t < 1 ? [lastTip.x, lastTip.y] : [W * 0.5, H * 0.45]);
+  let dx = 0, dy = -1; const n = trail.length; if (n > 4 && now - trail[n - 1].t < 1) { const a = trail[n - 1], b = trail[Math.max(0, n - 6)], d = Math.hypot(a.x - b.x, a.y - b.y); if (d > 4) { dx = (a.x - b.x) / d; dy = (a.y - b.y) / d; } }
+  cast(id, { cx: tp[0], cy: tp[1], r: 110 * DPR, start: [tp[0] - dx * 160 * DPR, tp[1] - dy * 160 * DPR], end: [tp[0], tp[1]], dir: 1, t0: now, t1: now }, now);
+  return true; }
+function voiceResult(text) { const id = matchSpell(text); return id ? voiceCast(id, performance.now() / 1000) && id : null; }
+function voiceSet(on) {
+  voiceOn = on && !!SR; $('#bVoice').classList.toggle('on', voiceOn);
+  if (!voiceOn) { if (rec) { try { rec.onend = null; rec.abort(); } catch (e) {} rec = null; } return; }
+  if (rec) return;
+  rec = new SR(); rec.lang = 'en-US'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
+  rec.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) for (let a = 0; a < e.results[i].length; a++) if (voiceResult(e.results[i][a].transcript)) return; };
+  rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { voiceSet(false); setStatus('沒辦法使用麥克風，語音施咒已關閉'); } };
+  rec.onend = () => { if (voiceOn && rec) setTimeout(() => { try { rec && rec.start(); } catch (e) {} }, 250); };   // 辨識會自己停，停了就再開
+  try { rec.start(); } catch (e) {} }
 
 function banner(name, zh, col, small) { const el = $('#spell'); el.querySelector('.nm').textContent = name; el.querySelector('.zh').textContent = zh;
   el.style.setProperty('--c', `rgb(${col.join()})`); el.classList.toggle('small', !!small); el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
 
 let lastCast = { id: null, t: -1e9 };
 function cast(id, g, now) { const S = SPELLS[id]; if (!S) return;
-  CAST[id](g, now); banner(S.name, `${S.zh}・${S.shape}`, S.col);
-  if (soundOn) { try { SFX[id](); } catch (e) {} say(S.name); }
+  CAST[id](g, now); banner(S.tr, `${S.en}・${S.zh}`, S.col);
+  if (soundOn) { try { SFX[id](); } catch (e) {} say(S.en); }
   for (const p of trail) if (p.t >= g.t0 - 0.02 && p.t <= g.t1 + 0.02) p.c = S.col;   // 剛剛畫的那段痕跡變成咒語的顏色
   lastCast = { id, t: now }; }
 
@@ -691,7 +862,7 @@ function gestureEnd(now) { if (!G.active) return null; G.active = false; let pts
     const el = document.createElement('div'); el.className = 'sp';
     el.innerHTML = `<svg viewBox="0 0 100 100"><path d="${d}" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 0 4px ${c})"/>` +
       `<path d="M${ah[0].join(' ')} L${e.join(' ')} L${ah[1].join(' ')}" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round"/><circle cx="${p[0][0]}" cy="${p[0][1]}" r="6" fill="#5dff9a"/></svg>` +
-      `<div class="n" style="color:${c}">${S.name}</div><div class="z">${S.zh}</div><div class="d">畫${S.shape}：${S.desc}</div>`;
+      `<div class="n" style="color:${c}">${S.tr}</div><div class="z">喊「${S.tr}」（${S.en}）・${S.zh}</div><div class="d">畫${S.shape}，或喊出咒語：${S.desc}</div>`;
     list.appendChild(el); } }
 const openBook = () => { $('#book').hidden = false; }; $('#book1').onclick = openBook; $('#bBook').onclick = openBook; $('#bookClose').onclick = () => { $('#book').hidden = true; };
 $('#bSound').onclick = () => { soundOn = !soundOn; $('#bSound').classList.toggle('on', soundOn); if (soundOn) ac(); else if (window.speechSynthesis) speechSynthesis.cancel(); };
@@ -717,7 +888,7 @@ function frame() {
   if (SIM || practice) drawSky(now);
   else if (video.readyState >= 2) {
     ctx.clearRect(0, 0, W, H);   // 鏡頭畫面由底下的 <video> 直接顯示（調暗用 #dim），畫布只畫光痕和特效
-    if (landmarker && video.currentTime !== lastVT) { lastVT = video.currentTime; PF.dets++;
+    if ((DET === 'fast' || landmarker) && video.currentTime !== lastVT) { lastVT = video.currentTime; PF.dets++;
       const nt = detect(now); const tp = nt ? toScreen(nt[0], nt[1]) : null;
       if (!ptr) { WAND.tip = tp; if (tp) addTip(tp[0], tp[1], now, 'cam'); else gestureIdle(now); }
       setStatus(!hasHand ? '把握著棍子的手放進畫面' : WAND.mode === 'wand' ? '✨ 魔杖就緒！停一下 → 畫形狀 → 停一下' : WAND.mode === 'finger' ? '☝ 用食指當魔杖' : '看到手了，但還沒找到棍子'); }
@@ -732,6 +903,10 @@ function frame() {
     ctx.strokeStyle = '#4ff0ff'; ctx.lineWidth = 3 * DPR; ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(t[0], t[1]); ctx.stroke();
     ctx.fillStyle = '#4ff0ff'; ctx.beginPath(); ctx.arc(F[0], F[1], 5 * DPR, 0, 7); ctx.fill();
     ctx.font = `${12 * DPR}px system-ui`; ctx.fillText(`長 ${d.len.toFixed(0)}  連續 ${(d.fill * 100).toFixed(0)}%  ${procMs.toFixed(0)} ms`, 10 * DPR, 60 * DPR); }
+  if (debug && !SIM && AN.width) for (const f of fists) {   // 快速模式：圈出找到的拳頭
+    const c = toScreen(f.F[0] / AN.width, f.F[1] / AN.height), rr = f.r * vmap().dw / AN.width;
+    ctx.strokeStyle = '#ff5fd0'; ctx.lineWidth = 2 * DPR; ctx.beginPath(); ctx.arc(c[0], c[1], rr, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#ff5fd0'; ctx.font = `${13 * DPR}px system-ui`; ctx.fillText('拳頭', c[0] - rr, c[1] - rr - 4 * DPR); }
   if (debug && !SIM) for (const hd of hands) {   // 只框出「這是手」，不畫骨骼關節
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of hd.lm) { const q = toScreen(p.x, p.y); x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
     const m = 10 * DPR; ctx.strokeStyle = '#ff5fd0'; ctx.lineWidth = 2 * DPR; ctx.strokeRect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m);
@@ -747,8 +922,8 @@ cv.addEventListener('pointermove', e => { if (e.pointerId !== ptr) return; const
   WAND.tip = [e.clientX * DPR, e.clientY * DPR]; addTip(WAND.tip[0], WAND.tip[1], now, 'ptr'); });
 const ptrEnd = e => { if (e.pointerId !== ptr) return; ptr = null; WAND.tip = null; gestureEnd(performance.now() / 1000); };
 cv.addEventListener('pointerup', ptrEnd); cv.addEventListener('pointercancel', ptrEnd);
-$('#practice').onclick = () => { practice = true; ac(); $('#start').style.display = 'none'; $('#status').style.display = 'block'; $('#tools').style.display = 'flex';
-  for (const id of ['#bFinger', '#bDebug', '#bCam']) $(id).style.display = 'none';
+$('#practice').onclick = () => { practice = true; ac(); voiceSet(true); $('#start').style.display = 'none'; $('#status').style.display = 'block'; $('#tools').style.display = 'flex';
+  for (const id of ['#bFinger', '#bDebug', '#bCam', '#bMode']) $(id).style.display = 'none';
   setStatus('用手指或滑鼠在畫面上畫形狀'); };
 
 /* ───────────── 鏡頭與辨識模型 ───────────── */
@@ -778,7 +953,9 @@ async function startCam(next) {
   mirror = fm ? fm !== 'environment' : facing === 'user'; video.classList.toggle('mir', mirror);
   trail.length = 0; sparks.length = 0; WAND.rel = null; WAND.mode = 'none';
 }
-$('#go').onclick = async () => {
+$('#bVoice').onclick = () => voiceSet(!voiceOn);
+if (!SR) $('#bVoice').style.display = 'none';   // 這個瀏覽器沒有語音辨識
+$('#go').onclick = async () => { voiceSet(true);
   const b = $('#go'), msg = $('#msg'); b.disabled = true; ac();
   if (!navigator.mediaDevices || !window.isSecureContext) { msg.textContent = '這個瀏覽器不能開鏡頭（要用 https 網址開）'; b.disabled = false; return; }
   msg.textContent = '開啟鏡頭中…';
@@ -786,11 +963,21 @@ $('#go').onclick = async () => {
   msg.textContent = '載入手部辨識模型中（第一次約 8 MB）…';
   $('#start').style.display = 'none'; $('#status').style.display = 'block'; $('#tools').style.display = 'flex';
   setStatus('載入手部辨識模型中…');
+  if (DET === 'fast') { setStatus('把握著棍子的手放進畫面'); return; }
   try { landmarker = await initMP(); setStatus('把握著棍子的手放進畫面'); }
   catch (e) { setStatus('手部辨識模型載入失敗，請重新整理'); console.error(e); }
 };
+// 切換偵測方式（精準模式第一次切換時才下載手部模型）
+async function setDet(m) {
+  DET = m; $('#bMode').textContent = m === 'fast' ? '偵測：快速（實驗）' : '偵測：精準'; $('#bMode').classList.toggle('on', m === 'fast');
+  Object.assign(WAND, { rel: null, bV: null, bF: null, label: null, lastDet: -1e9, ang: null, mode: 'none', cands: [] }); fists = []; hands = []; hasHand = false;
+  if (m === 'fast') { fingerMode = false; $('#bFinger').classList.remove('on'); }
+  if (m === 'hand' && !landmarker && !SIM) { setStatus('載入手部辨識模型中（第一次約 8 MB）…');
+    try { landmarker = await initMP(); setStatus('把握著棍子的手放進畫面'); } catch (e) { setStatus('手部辨識模型載入失敗，請重新整理'); console.error(e); } }
+}
+$('#bMode').onclick = () => setDet(DET === 'fast' ? 'hand' : 'fast');
 const tog = (id, f) => { const el = $(id); el.onclick = () => el.classList.toggle('on', f()); };
-tog('#bFinger', () => (fingerMode = !fingerMode));
+tog('#bFinger', () => { fingerMode = !fingerMode; if (fingerMode && DET === 'fast') setDet('hand'); return fingerMode; });   // 食指要用手部模型
 tog('#bDebug', () => { debug = !debug; $('#perf').hidden = !debug; return debug; });
 document.addEventListener('visibilitychange', () => {   // 切到別的分頁或關掉螢幕：鏡頭暫停，不再辨識
   if (!stream) return; const on = !document.hidden; stream.getVideoTracks().forEach(t => (t.enabled = on)); if (on) video.play().catch(() => {}); else video.pause(); });
@@ -798,7 +985,7 @@ $('#bCam').onclick = () => startCam(true).catch(e => setStatus('切換鏡頭失�
 
 if (SIM) {
   $('#start').style.display = 'none';
-  window.__sim = { reset: () => Object.assign(WAND, { rel: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] }), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
+  window.__sim = { findFists, stepBlob, setDet, matchSpell, voiceResult, reset: () => Object.assign(WAND, { rel: null, bV: null, bF: null, label: null, lastDet: -1e9, streak: 0, ang: null, mode: 'none', cands: [] }), findStick, toRel, ridge: () => ({ o: ridgeO, m: maskA }), fromRel, step, WAND, APP_VER,
     feed: (x, y, now, src) => addTip(x * W, y * H, now ?? performance.now() / 1000, src),
     size: () => [W, H], PF, trail, sparks, recognize, setAll: v => (SIM_ALL = v), cast, castFromGesture, gestureEnd, SPELLS, TEMPL, parts, FX };
 }

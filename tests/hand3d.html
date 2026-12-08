@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>3D 手測試場景</title>
+<!-- 測試用：用 Hand-have-sword 同一個手部 3D 模型（WebXR generic-hand），擺成握拳、握一根棍子，算繪成畫面給找棍子的程式測 -->
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+</head><body style="margin:0;background:#222">
+<canvas id="r"></canvas>
+<iframe id="game" src="../index.html?sim" style="width:900px;height:600px;border:0"></iframe>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+const HAND_URL = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/generic-hand/right.glb';
+const FINGERS = ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
+const W = +(new URLSearchParams(location.search).get('w') || 320), H = W * 3 / 4;
+const cv = document.getElementById('r'); cv.width = W; cv.height = H;
+const R_ = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); R_.setSize(W, H, false);
+R_.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, W / H, 0.01, 20); cam.position.set(0, 0, 0); cam.lookAt(0, 0, -1);
+const amb = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2), sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.5, 1, 0.8); scene.add(amb, sun);
+// 背景：一張照片（或純色）貼在 1.2 m 外的平面
+const bgMat = new THREE.MeshBasicMaterial({ color: 0x888888 }), bg = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.8), bgMat); bg.position.set(0, 0, -1.2); scene.add(bg);
+const texL = new THREE.TextureLoader(), texCache = {};
+function setBg(url, color) { if (url) { const t = texCache[url] || (texCache[url] = texL.load(url)); t.colorSpace = THREE.SRGBColorSpace; bgMat.map = t; bgMat.color.set(0xffffff); } else { bgMat.map = null; bgMat.color.set(color); } bgMat.needsUpdate = true; }
+// 棍子
+const stickMat = new THREE.MeshStandardMaterial({ color: 0x5a3a1a, roughness: 0.7 }), stick = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 16), stickMat);
+const holder = new THREE.Group(); scene.add(holder);
+let hand = null, bones = {}, skinMat = null;
+const ready = (async () => {
+  const g = await new GLTFLoader().loadAsync(HAND_URL);
+  hand = g.scene; hand.traverse(o => { if (o.isBone) bones[o.name] = o; if (o.isMesh) { o.material = skinMat = new THREE.MeshStandardMaterial({ color: 0xd9a27e, roughness: 0.75 }); o.frustumCulled = false; } });
+  holder.add(hand); holder.add(stick);
+  return Object.keys(bones);
+})();
+// 握拳：骨頭全部掛在同一層（不是一節接一節），所以照 Hand-have-sword 的做法：先算好每個關節的位置，再把每節骨頭轉到「指向下一個關節」
+// 模型原本的姿勢：手指朝 -y、四指沿 z 排開；彎向掌心＝繞 z 軸轉（方向 sgn 由外面試）
+const V = (a) => new THREE.Vector3(...a);
+let rest = null;
+function pose(a1, a2, a3, sgn, tA) {
+  if (!rest) { rest = {}; for (const n in bones) rest[n] = { p: bones[n].position.clone(), q: bones[n].quaternion.clone() }; }
+  const ax = new THREE.Vector3(0, 0, 1);
+  const chain = (names, angs, axis = ax) => { let cum = 0; const pos = [rest[names[0]].p.clone()];
+    for (let k = 0; k < names.length - 1; k++) { cum += angs[k] || 0; const d = rest[names[k + 1]].p.clone().sub(rest[names[k]].p).applyAxisAngle(axis, sgn * cum); pos.push(pos[k].clone().add(d)); }
+    cum = 0; for (let k = 0; k < names.length; k++) { cum += angs[k] || 0; const b = bones[names[k]]; b.position.copy(pos[k]);
+      b.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(axis, sgn * (k < names.length - 1 ? cum : cum))).multiply(rest[names[k]].q); } };
+  for (const f of FINGERS) chain(['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'].map(x => f + '-' + x), [a1, a2, a3]);
+  // 拇指：繞自己的軸往掌心彎
+  const tn = ['thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'];
+  const tax = rest['thumb-phalanx-proximal'].p.clone().sub(rest['thumb-metacarpal'].p).cross(new THREE.Vector3(1, 0, 0)).normalize();
+  chain(tn, [tA * 0.4, tA, tA * 0.8], tax);
+}
+// 棍子穿過拳頭的洞：洞的中心＝四指「指根關節」和「彎回來的指尖」的中點；方向沿著四指排開的方向（z），可以再斜一點
+function placeStick(len, rad, back, tilt, col) {
+  const c = new THREE.Vector3(); for (const f of FINGERS) c.add(bones[f + '-phalanx-proximal'].position).add(bones[f + '-phalanx-distal'].position); c.multiplyScalar(1 / 8);
+  const dir = new THREE.Vector3(0, Math.sin(tilt), Math.cos(tilt)).normalize();   // 往 +z（食指那側是 -z？由外面看）稍微往手腕或指尖斜
+  const tip = c.clone().addScaledVector(dir, len), end = c.clone().addScaledVector(dir, -back);
+  stick.position.copy(tip).add(end).multiplyScalar(0.5); stick.scale.set(rad, len + back, rad); stick.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  stickMat.color.set(col); return { c, tip };
+}
+window.H3 = { ready, placeStick, rest: () => rest, THREE, scene, cam, R: R_, bones: () => bones, holder, stick, stickMat, setBg, pose, skin: () => skinMat,
+  render() { R_.render(scene, cam); },
+  // 世界座標投影到畫面像素
+  proj(v) { const p = v.clone().project(cam); return [(p.x + 1) / 2 * W, (1 - p.y) / 2 * H]; },
+  W, H };
+
+// ───── 測試：一段一段「握棍子揮動」的畫面，給遊戲的找棍子程式（快速模式／精準模式）跑 ─────
+const HHS = 'https://thortsui.github.io/Hand-have-sword/assets/';
+const BGS = ['forest/bark_diff.jpg', 'forest/ground_diff.jpg', 'forest/path_diff.jpg', 'forest/planks_diff.jpg', 'forest/rock_diff.jpg', 'forest/trunk_diff.jpg', 'forest/wall_diff.jpg',
+  'concept/ref-lowpoly-souls-scene.jpg', 'concept/ref-monster-lineup.jpg', 'concept/shadow-knight.jpg', 'concept/heal-fairy.jpg', 'concept/mirror-golem.jpg', 'concept/zombie-mole.jpg', 'concept/fire-lizard.jpg'].map(x => HHS + x);
+const SKINS = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac', '#d9a27e'], STICKS = ['#5a3a1a', '#8b5a2b', '#111111', '#f2f2f2', '#c0392b', '#2e86de', '#27ae60', '#f1c40f'];
+const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.3, 16), null); arm.visible = false;
+let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, R = (a, b) => a + rnd() * (b - a), pick = a => a[(rnd() * a.length) | 0];
+const c2 = document.createElement('canvas'); c2.width = 320; c2.height = 240; const x2 = c2.getContext('2d', { willReadFrequently: true });
+const waitTex = () => new Promise(r => { const t = bgMat.map; if (!t || t.image) return r(); const iv = setInterval(() => { if (t.image) { clearInterval(iv); r(); } }, 30); });
+let lmk = null;
+async function loadMP() { if (lmk) return lmk; const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14', v = await import(MP), fs = await v.FilesetResolver.forVisionTasks(MP + '/wasm');
+  lmk = await v.HandLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'CPU' }, runningMode: 'VIDEO', numHands: 1 }); return lmk; }
+// 一段：withStick、mode（'fast' 或 'hand'）、k（第幾段，決定亂數）
+async function runSeq(withStick, mode, k, nF = 60) {
+  seed = 1000 + k * 7919; await ready; if (!arm.parent) { holder.add(arm); }
+  const S = document.getElementById('game').contentWindow.__sim; S.reset();
+  const bgI = k % (BGS.length + 3); if (bgI < BGS.length) setBg(BGS[bgI]); else setBg(null, pick(['#e8d5b9', '#9aa5b1', '#3b3b3b'])); await waitTex();
+  const skin = pick(SKINS); skinMat.color.set(skin); arm.material = skinMat; arm.visible = rnd() < 0.5;
+  pose(R(1.2, 1.5), R(1.3, 1.7), R(0.8, 1.2), -1, R(0.4, 0.9));
+  const len = R(0.1, 0.24), rad = R(0.003, 0.008), back = R(0.02, 0.05), tilt = R(-0.3, 0.3), scol = pick(STICKS);
+  const pl = placeStick(len, rad, back, tilt, scol); stick.visible = withStick;
+  // 前臂：從手腕往遠離鏡頭、往下的方向
+  const wr = bones['wrist'].position.clone(); arm.position.copy(wr).add(new THREE.Vector3(0, 0.15, 0)); arm.rotation.set(0, 0, 0);
+  amb.intensity = R(0.6, 1.4); sun.intensity = R(0.8, 2);
+  const z = R(-0.55, -0.3), ph = [R(0, 6), R(0, 6), R(0, 6), R(0, 6)], yaw0 = R(-0.6, 0.6), roll0 = R(-0.5, 0.5);
+  const out = { locked: 0, errs: [], ms: 0, n: 0, hand: 0 };
+  const q = new THREE.Quaternion(), e = new THREE.Euler();
+  for (let f = 0; f < nF; f++) { const t = f / 30;
+    holder.position.set(Math.sin(t * 2.6 + ph[0]) * 0.15, -0.02 + Math.sin(t * 3.3 + ph[1]) * 0.08, z);   // 揮動：左右約 ±15 cm、上下 ±8 cm
+    // 基本姿勢：棍子朝上、手臂往後（遠離鏡頭）；再加上揮動（在畫面平面轉、左右轉、前後倒）
+    q.setFromEuler(e.set(-Math.PI / 2, 0, 0)); const roll = roll0 + Math.sin(t * 4 + ph[2]) * 0.6, yaw = yaw0 + Math.sin(t * 2.2 + ph[3]) * 0.5, pitch = Math.sin(t * 3 + ph[0]) * 0.35;
+    holder.quaternion.copy(new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, 'ZYX')).multiply(q));
+    holder.updateMatrixWorld(true); R_.render(scene, cam);
+    x2.drawImage(cv, 0, 0, 320, 240); const img = x2.getImageData(0, 0, 320, 240);
+    const wp = v => v.clone().applyMatrix4(holder.matrixWorld), P2 = v => { const p = wp(v).project(cam); return [(p.x + 1) / 2 * 320, (1 - p.y) / 2 * 240]; };
+    const F = P2(pl.c), tip = P2(pl.tip), L = Math.hypot(tip[0] - F[0], tip[1] - F[1]);
+    const t0 = performance.now(); let got;
+    if (mode === 'fast') got = S.stepBlob(S.findFists(img), img, t);
+    else { const lm = await loadMP(), res = lm.detectForVideo(cv, k * 10000 + f * 33.4 + 1), L0 = res.landmarks || [];
+      if (L0.length) out.hand++;
+      got = S.step(L0.map((l, i) => ({ lm: l, label: 'R', P: l.map(p => [p.x * 320, p.y * 240]) })), L0.length ? img : null, t); }
+    out.ms += performance.now() - t0; out.n++;
+    if (S.WAND.mode === 'wand' && !out.lk) { out.lk = { f, err: got ? +(Math.hypot(got[0] - tip[0], got[1] - tip[1]) / Math.max(L, 1)).toFixed(2) : null, angT: +Math.atan2(tip[1] - F[1], tip[0] - F[0]).toFixed(2), angW: +(S.WAND.ang || 0).toFixed(2), L: +L.toFixed(0) }; }
+    if (got) { out.locked++; const inside = tip[0] > 6 && tip[0] < 314 && tip[1] > 6 && tip[1] < 234; if (withStick && inside && L > 15) out.errs.push(Math.hypot(got[0] - tip[0], got[1] - tip[1]) / L); }
+    if (window.SNAP && f === window.SNAP.f && k === window.SNAP.k) window.SNAP.url = cv.toDataURL('image/jpeg', 0.8);
+    if (window.STRIP && k === window.STRIP.k && f % 4 === 0) { const c3 = document.createElement('canvas'); c3.width = 320; c3.height = 240; const g = c3.getContext('2d'); g.putImageData(img, 0, 0);
+      const dot = (p, c, r) => { g.fillStyle = c; g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fill(); };
+      dot(F, '#0f0', 3); dot(tip, '#0f0', 5); if (got) dot(got, '#f00', 4);
+      const W_ = S.WAND; if (W_.dbg) { g.strokeStyle = '#0ff'; g.beginPath(); g.moveTo(W_.dbg.base[0], W_.dbg.base[1]); g.lineTo(W_.dbg.tip[0], W_.dbg.tip[1]); g.stroke(); }
+      if (mode === 'fast') { g.strokeStyle = '#f0f'; for (const q of S.findFists(img)) { g.beginPath(); g.arc(q.F[0], q.F[1], q.r, 0, 7); g.stroke(); } }
+      g.fillStyle = '#fff'; g.fillText(`f${f} ${W_.mode}`, 4, 12); if (mode === 'fast') { const fz = S.findFists(img); (window.STRIP.info = window.STRIP.info || []).push({ f, truthAng: +Math.atan2(tip[1] - F[1], tip[0] - F[0]).toFixed(2), fists: fz.map(q => { const r = S.findStick(img, q, null); return { F: q.F, r: +q.r.toFixed(1), armA: q.armA == null ? null : +q.armA.toFixed(2), alts: r ? r.alts.map(a => ({ ang: +a.ang.toFixed(2), len: a.len, sc: +a.score.toFixed(0) })) : [] }; }) }); } (window.STRIP.urls = window.STRIP.urls || []).push(c3.toDataURL('image/png')); }
+  }
+  out.errs.sort((a, b) => a - b);
+  return { locked: out.locked, med: out.errs.length ? +out.errs[out.errs.length >> 1].toFixed(3) : null, p90: out.errs.length ? +out.errs[Math.floor(out.errs.length * 0.9)].toFixed(3) : null, ms: +(out.ms / out.n).toFixed(1), hand: out.hand, lk: out.lk };
+}
+window.H3.runSeq = runSeq;
+</script></body></html>

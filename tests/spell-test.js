@@ -3,6 +3,7 @@
 // 2. 鏡頭模式的「停一下 → 畫 → 停一下」：用 30 fps 的杖尖位置餵進去，要放出對的咒語
 // 3. 練習模式：用滑鼠真的在畫面上畫圓，要放出 Solvira
 // 4. 七種咒語特效截圖（tests/out/spells.png）
+// 5. 語音施咒：聽到的英文 → 咒語
 // 用法：node tests/spell-test.js [port]（需要全域 playwright：NODE_PATH 指到全域 node_modules）
 const pw = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..'), port = +(process.argv[2] || 8961), OUT = path.join(__dirname, 'out');
@@ -74,6 +75,14 @@ const srv = http.createServer((q, r) => { let u = q.url.split('?')[0]; if (u.end
     return res;
   });
   console.log('鏡頭模式', JSON.stringify(r2));
+
+  // ── 5. 語音施咒：聽到的字 → 哪個咒語；喊「fire」會放出發爾 ──
+  const r5 = await pg.evaluate(async () => { const S = window.__sim, m = {};
+    for (const t of ['Fire!', 'ice', 'Thunder', 'shield', 'tornado', 'arrow', 'flowers', 'hello world', 'I like fries', 'nice price']) m[t] = S.matchSpell(t);
+    await new Promise(r => setTimeout(r, 1800)); document.querySelector('#spell .nm').textContent = '';
+    const id = S.voiceResult('fire'), nm = document.querySelector('#spell .nm').textContent, again = S.voiceResult('fire');   // 馬上再喊一次不會重複放
+    return { 對應: m, 喊fire: id, 橫幅: nm, 馬上再喊: again }; });
+  console.log('語音施咒', JSON.stringify(r5));
 
   // ── 4. 特效截圖 ──
   const ids = ['circle', 'zigzag', 'triangle', 'spiral', 'line', 'vee', 'square'];
