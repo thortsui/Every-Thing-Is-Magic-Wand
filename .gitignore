@@ -1,2 +1,13 @@
 .claude/worktrees/
 tests/out/
+train/bg/
+train/data/
+train/runs/
+train/*.pt
+train/out/
+train/data*/
+train/objs/
+train/objs_hold/
+train/tmpx/
+train/*.log
+models/wand_r*.onnx

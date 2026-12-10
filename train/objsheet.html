@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>模型方向總覽</title>
+<!-- 檢查 train/objs 的每個模型：側面畫出來，紅點＝杖頭（+Y, len）、藍點＝握的地方（原點）、綠點＝尾端（-back） -->
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script></head>
+<body style="margin:0;background:#222"><canvas id="o"></canvas><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+const S = 220, C = 6, M = await (await fetch('objs/manifest.json')).json(), R = Math.ceil(M.length / C);
+const out = document.getElementById('o'); out.width = S * C; out.height = S * R; const ox = out.getContext('2d');
+const rc = document.createElement('canvas'); rc.width = rc.height = S;
+const ren = new THREE.WebGLRenderer({ canvas: rc, antialias: true, preserveDrawingBuffer: true }); ren.setClearColor(0xdddddd);
+const L = new GLTFLoader();
+for (let i = 0; i < M.length; i++) { const m = M[i], g = await L.loadAsync('objs/' + m.file), sc = new THREE.Scene();
+  sc.add(new THREE.HemisphereLight(0xffffff, 0x666666, 2), g.scene); const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(1, 1, 2); sc.add(d);
+  const tot = m.len + m.back, cam = new THREE.OrthographicCamera(-tot * 0.6, tot * 0.6, tot * 0.6, -tot * 0.6, -10, 10); cam.position.set(0, (m.len - m.back) / 2, 1); cam.lookAt(0, (m.len - m.back) / 2, 0);
+  g.scene.rotation.y = 0.5; ren.render(sc, cam);
+  const x0 = (i % C) * S, y0 = Math.floor(i / C) * S; ox.drawImage(rc, x0, y0);
+  const P = y => { const v = new THREE.Vector3(0, y, 0).project(cam); return [x0 + (v.x + 1) / 2 * S, y0 + (1 - v.y) / 2 * S]; };
+  for (const [y, c] of [[m.len, 'red'], [0, 'blue'], [-m.back, 'lime']]) { const p = P(y); ox.fillStyle = c; ox.beginPath(); ox.arc(p[0], p[1], 5, 0, 7); ox.fill(); }
+  ox.fillStyle = '#000'; ox.font = '12px sans-serif'; ox.fillText(`${i + 1}. ${m.file}`, x0 + 4, y0 + 14); }
+window.DONE = true;
+</script></body></html>

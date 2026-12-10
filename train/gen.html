@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>魔杖訓練資料產生器</title>
+<!-- 用 3D 手（tests/hand3d.html 同一套）握各種棒狀物，隨機背景、光線、揮動模糊，產生 YOLO 關鍵點訓練資料（拳心、杖頭兩點）。由 train/gen.js 驅動 -->
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+</head><body style="margin:0;background:#222">
+<canvas id="r"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
+const HAND_URL = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/generic-hand/right.glb';
+const FINGERS = ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
+const W = +(new URLSearchParams(location.search).get('w') || 640), H = W * 3 / 4;
+const cv = document.getElementById('r'); cv.width = W; cv.height = H;
+const R_ = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true, alpha: true }); R_.setSize(W, H, false); R_.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(60, W / H, 0.01, 20); cam.lookAt(0, 0, -1);
+const amb = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2), sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.5, 1, 0.8); scene.add(amb, sun);
+const bgMat = new THREE.MeshBasicMaterial({ color: 0x888888 }), bg = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.8), bgMat); bg.position.set(0, 0, -1.2); scene.add(bg); bg.visible = false; R_.setClearColor(0x000000, 0);
+const texL = new THREE.TextureLoader(), texCache = {};
+function setBg(url, color) { if (url) { const t = texCache[url] || (texCache[url] = texL.load(url)); t.colorSpace = THREE.SRGBColorSpace; bgMat.map = t; bgMat.color.set(0xffffff); } else { bgMat.map = null; bgMat.color.set(color); } bgMat.needsUpdate = true; }
+const holder = new THREE.Group(); scene.add(holder);
+let bones = {}, skinMat = null, rest = null;
+const ready = (async () => {
+  const g = await new GLTFLoader().loadAsync(HAND_URL);
+  g.scene.traverse(o => { if (o.isBone) bones[o.name] = o; if (o.isMesh) { o.material = skinMat = new THREE.MeshStandardMaterial({ color: 0xd9a27e, roughness: 0.75 }); o.frustumCulled = false; } });
+  holder.add(g.scene); rest = {}; for (const n in bones) rest[n] = { p: bones[n].position.clone(), q: bones[n].quaternion.clone() };
+  return Object.keys(bones);
+})();
+const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
+
+/* ── 擺手：骨頭全部掛在同一層，所以先算每個關節的位置，再把每節骨頭轉到「指向下一個關節」（照 Hand-have-sword）
+   模型原本：手指朝 -y、四指沿 z 排開（食指 -z、小指 +z）、手腕在 +y；往掌心彎＝繞 z 軸轉負的角度 ── */
+function chain(names, angs, axis, qs) { let cum = 0; const pos = [rest[names[0]].p.clone()];
+  for (let k = 0; k < names.length - 1; k++) { cum += angs[k] || 0; pos.push(pos[k].clone().add(rest[names[k + 1]].p.clone().sub(rest[names[k]].p).applyAxisAngle(axis, -cum))); }
+  cum = 0; for (let k = 0; k < names.length; k++) { cum += angs[k] || 0; const b = bones[names[k]]; b.position.copy(pos[k]); b.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(axis, -cum)).multiply(rest[names[k]].q); }
+  if (qs) {   // 整串骨頭再以第一節為中心轉一次（四指的張開：繞掌心法線 x 軸；拇指的外展／對掌：繞 y 軸）
+    names.forEach((n, k) => { const b = bones[n]; if (k) b.position.sub(pos[0]).applyQuaternion(qs).add(pos[0]); b.quaternion.premultiply(qs); }); } }
+const FN = f => ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'].map(x => f + '-' + x);
+// curls：四指各三節的彎曲角；thumb：拇指彎曲
+function pose(curls, thumb, splay, trot) {   // thumb：數字，或三節各自的彎曲角陣列
+  FINGERS.forEach((f, i) => chain(FN(f), curls[i], v3(0, 0, 1), splay && new THREE.Quaternion().setFromAxisAngle(v3(1, 0, 0), splay[i])));
+  const tn = ['thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'];
+  const tax = rest['thumb-phalanx-proximal'].p.clone().sub(rest['thumb-metacarpal'].p).cross(v3(1, 0, 0)).normalize();
+  chain(tn, Array.isArray(thumb) ? thumb : [thumb * 0.4, thumb, thumb * 0.8], tax, trot && new THREE.Quaternion().setFromAxisAngle(v3(0, 1, 0), trot));   // trot：拇指繞掌根轉（對掌，讓拇指尖能碰到其他指尖）
+}
+const P = n => bones[n].position.clone();
+
+/* ── 柱狀物：本身沿 +y，原點在「握的地方」，tip＝+y 那端（杖尖），back＝往後露出的長度。每個零件各自一個材質（main＝本體，gen 有時會整個換色）
+   回傳 {len, back, w}；彎曲的樹枝另外回傳 tip／backp（真正的端點座標）── */
+const obj = new THREE.Group(); holder.add(obj);
+const PLAST = ['#111111', '#2e86de', '#c0392b', '#f2f2f2', '#27ae60', '#f1c40f', '#8e44ad', '#e67e22', '#ff69b4', '#16a085'], WOOD = ['#5a3a1a', '#8b5a2b', '#c49a6c', '#d9b382', '#3b2a1a', '#a0522d', '#e8c99b'], METAL = ['#c0c4c8', '#8a8f94', '#d4af37', '#b87333', '#2b2b2b'];
+let own = [], main = [];   // own：這支物品建立的幾何／材質（下一支前釋放）；main：本體材質
+const mat = (c, o) => { const m = new THREE.MeshStandardMaterial({ color: c, roughness: R(0.3, 0.85), metalness: 0, ...o }); own.push(m); return m; };
+const mm = c => { const m = mat(c); main.push(m); return m; }, mtl = () => mat(pick(METAL), { metalness: 0.8, roughness: R(0.2, 0.5) });
+const add = (g, m, x, y, z) => { own.push(g); const o = new THREE.Mesh(g, m); o.position.set(x || 0, y || 0, z || 0); obj.add(o); return o; };
+const cyl = (rt, rb, a, b, m, s) => add(new THREE.CylinderGeometry(rt, rb, b - a, s || 16), m, 0, (a + b) / 2, 0);   // rt＝+y 端半徑、rb＝-y 端半徑
+const box = (x, y, z, m, px, py, pz) => add(new THREE.BoxGeometry(x, y, z), m, px, py, pz);
+const ball = (r, m, y, sy) => { const o = add(new THREE.SphereGeometry(r, 16, 12), m, 0, y, 0); o.scale.y = sy || 1; return o; };
+const ring = (r, t, y, m) => { const o = add(new THREE.TorusGeometry(r, t, 8, 20), m, 0, y, 0); o.rotation.x = Math.PI / 2; return o; };
+const hook = (hr, r, y, m) => { const o = add(new THREE.TorusGeometry(hr, r, 8, 18, Math.PI), m, -hr, y, 0); o.rotation.z = Math.PI; };   // 往 -y 的半圓把手
+const K = {
+  pen() { const T = R(0.08, 0.15), back = T * R(0.2, 0.4), len = T - back, r = R(0.003, 0.0055), m = mm(pick(PLAST)); cyl(r, r, -back, len - 0.012, m); cyl(0.0006, r, len - 0.012, len, mtl(), 14); cyl(r * 0.5, r * 0.5, -back - 0.004, -back, mtl(), 10); return { len, back: back + 0.004, w: r }; },
+  pencap() { const T = R(0.12, 0.17), back = T * R(0.25, 0.4), len = T - back, r = R(0.004, 0.0065), m = mm(pick(PLAST)), cm = mat(pick(PLAST)); cyl(r, r, -back, len - 0.02, m); cyl(0.0008, r, len - 0.02, len, mtl(), 14); cyl(r * 1.15, r * 1.15, -back, -back + 0.035, cm); box(0.002, 0.03, 0.003, mtl(), r * 1.2, -back + 0.02, 0); return { len, back, w: r * 1.15 }; },
+  marker() { const T = R(0.12, 0.16), back = T * R(0.3, 0.45), len = T - back, r = R(0.006, 0.012), c = pick(PLAST), m = mm(rnd() < 0.5 ? '#f2f2f2' : c), cm = mat(c);
+    cyl(r, r, -back, len - 0.02, m); if (rnd() < 0.5) cyl(r * 1.08, r * 1.08, len - 0.05, len, cm); else cyl(r * 0.3, r * 0.7, len - 0.02, len, mat('#222222'), 12); cyl(r * 1.06, r * 1.06, -back, -back + 0.03, cm); return { len, back, w: r }; },
+  pencil() { const T = R(0.1, 0.19), back0 = T * R(0.2, 0.35), len = T - back0, r = R(0.0035, 0.0045), m = mm(pick(['#f1c40f', '#e67e22', '#2e86de', '#c0392b', '#27ae60', '#111111']));
+    cyl(r, r, -back0, len - 0.018, m, 6); cyl(0.0012, r, len - 0.018, len - 0.005, mat('#e8c99b'), 6); cyl(0, 0.0012, len - 0.005, len, mat('#222222'), 6);
+    cyl(r * 0.95, r * 0.95, -back0 - 0.008, -back0, mtl(), 12); cyl(r * 0.9, r * 0.9, -back0 - 0.016, -back0 - 0.008, mat('#e88a9a'), 12); return { len, back: back0 + 0.016, w: r }; },
+  chopstick() { const T = R(0.2, 0.27), back = T * R(0.25, 0.4), len = T - back, rt = R(0.0013, 0.0022), rb = R(0.0028, 0.004); cyl(rt, rb, -back, len, mm(pick(WOOD.concat(['#111111', '#b03a2e', '#f2f2f2']))), rnd() < 0.5 ? 4 : 12); return { len, back, w: rb }; },
+  skewer() { const T = R(0.15, 0.4), back = T * R(0.2, 0.4), len = T - back, r = R(0.0012, 0.0028), m = mm(pick(WOOD)); cyl(r, r, -back, len - 0.02, m, 8); cyl(0.0003, r, len - 0.02, len, m, 8); if (rnd() < 0.4) ball(r * 2.5, m, -back); return { len, back, w: r }; },
+  branch() { const T = R(0.2, 1.0), n = 3 + (rnd() * 4 | 0), sl = T / n, m = mm(pick(['#5a3a1a', '#6b4a2a', '#8b6a4a', '#4a3a2a', '#7a6a55'])), r0 = R(0.004, 0.014), rE = r0 * R(0.4, 0.8), pts = [v3(0, 0, 0)], dirs = []; let d = v3(0, 1, 0);
+    for (let i = 0; i < n; i++) { d.applyAxisAngle(v3(R(-1, 1), R(-1, 1), R(-1, 1)).cross(d).normalize(), R(-0.15, 0.15)).normalize(); dirs.push(d.clone()); pts.push(pts[i].clone().addScaledVector(d, sl)); }
+    const back = T * R(0.15, 0.35), si = Math.min(n - 1, back / sl | 0), org = pts[si].clone().addScaledVector(dirs[si], back - si * sl);   // 沿路徑走 back 遠的那點當握點（原點）
+    const rr = i => r0 + (rE - r0) * i / n, put = (p, q, ra, rb) => { const l = p.distanceTo(q), o = add(new THREE.CylinderGeometry(rb, ra, l, 10), m); o.position.copy(p).add(q).multiplyScalar(0.5).sub(org); o.quaternion.setFromUnitVectors(v3(0, 1, 0), q.clone().sub(p).normalize()); };
+    for (let i = 0; i < n; i++) { put(pts[i], pts[i + 1], rr(i), rr(i + 1)); if (i) add(new THREE.SphereGeometry(rr(i), 8, 6), m).position.copy(pts[i]).sub(org); }
+    if (rnd() < 0.6 && n > 2) { const k = 1 + (rnd() * (n - 1) | 0), td = dirs[k].clone().applyAxisAngle(v3(R(-1, 1), R(-1, 1), R(-1, 1)).cross(dirs[k]).normalize(), R(0.5, 1.0)), tl = R(0.04, 0.12) * Math.min(1, T * 2); put(pts[k], pts[k].clone().addScaledVector(td, tl), rr(k) * 0.5, rr(k) * 0.25); }
+    return { len: T - back, back, w: r0, tip: pts[n].clone().sub(org), backp: pts[0].clone().sub(org) }; },
+  drumstick() { const T = R(0.3, 0.42), back = T * R(0.2, 0.35), len = T - back, r = R(0.005, 0.007), m = mm(pick(WOOD)), br = r * 1.6; cyl(r * 0.75, r * 1.05, -back, len - br, m); ball(br, m, len - br * 1.2, 1.2); return { len, back, w: br }; },
+  baton() { const len = R(0.28, 0.4), back = R(0.06, 0.1), r = R(0.0025, 0.004), hr = R(0.008, 0.012), ck = mat(pick(['#c49a6c', '#d9b382', '#5a3a1a', '#f2f2f2'])); cyl(r, r, -back, len, mm(pick(['#f2f2f2', '#111111', '#e8e0c0']))); cyl(hr, hr * 0.8, -back, 0.03, ck); ball(hr * 0.95, ck, -back, 0.7); return { len, back, w: hr }; },
+  wand() { const T = R(0.25, 0.4), back = T * R(0.1, 0.2) + 0.02, r = R(0.005, 0.009); let len = T - back; const m = mm(pick(WOOD.concat(['#111111', '#f2f2f2', '#c0392b', '#27ae60', '#f1c40f']))); cyl(r * 0.6, r, -back, len, m);
+    if (rnd() < 0.7) ring(r * 1.05, r * 0.3, R(-0.03, 0.03), mtl()); if (rnd() < 0.4) ring(r * 0.8, r * 0.25, len - 0.03, mtl()); if (rnd() < 0.3) { ball(r * 0.9, mat(pick(PLAST), { metalness: 0.5, roughness: 0.2 }), len + r * 0.5); len += r * 1.4; } if (rnd() < 0.4) ball(r * 1.3, m, -back); return { len, back, w: r }; },
+  ruler() { const T = R(0.15, 0.5), back = T * R(0.2, 0.4), len = T - back, ww = R(0.012, 0.02), th = R(0.0015, 0.004), m = rnd() < 0.3 ? mtl() : mm(pick(['#f2f2f2', '#e8e0c0', '#3a7bd5', '#f1c40f', '#c49a6c']));
+    box(ww * 2, len + back, th, m, 0, (len - back) / 2, 0); box(ww * 0.15, len + back - 0.01, th * 1.2, mat('#222222'), -ww * 0.7, (len - back) / 2, 0); return { len, back, w: ww }; },
+  spoon() { const T = R(0.15, 0.4), back = T * R(0.25, 0.4), len = T - back, r = R(0.002, 0.004), rb = R(0.015, 0.04), m = rnd() < 0.5 ? mtl() : mm(pick(WOOD)); cyl(r, r * 1.3, -back, len - rb, m, 10).scale.z = 0.5; ball(rb, m, len - rb * 1.3, 1.3).scale.z = 0.45; return { len, back, w: rb }; },
+  brush() { const T = R(0.15, 0.28), back = T * R(0.3, 0.45), len = T - back, r = R(0.003, 0.005), hl = len - 0.045; cyl(r * 0.9, r * 1.2, -back, hl, mm(pick(PLAST.concat(WOOD)))); cyl(r * 1.1, r * 1.2, hl, hl + 0.02, mtl(), 12); cyl(0.0004, r * 1.4, hl + 0.02, len, mat(pick(['#c49a6c', '#111111', '#f2f2f2', '#8b5a2b'])), 12); return { len, back, w: r * 1.4 }; },
+  toothbrush() { const T = R(0.16, 0.19), back = T * R(0.3, 0.45), len = T - back, w = R(0.004, 0.006), m = mm(pick(PLAST)); box(w * 2, len + back - 0.03, 0.005, m, 0, (len - back - 0.03) / 2, 0); box(w * 1.6, 0.032, 0.007, m, 0, len - 0.016, 0); box(w * 1.3, 0.028, 0.006, mat(pick(['#f2f2f2', '#27ae60', '#2e86de'])), 0, len - 0.016, 0.0065); return { len, back, w }; },
+  screwdriver() { const back = R(0.06, 0.09), hl = R(0.03, 0.05), r = R(0.012, 0.017), r2 = R(0.002, 0.004), len = hl + R(0.1, 0.2); cyl(r * 0.9, r, -back, hl, mm(pick(PLAST))); cyl(r * 0.95, r * 0.95, -back, -back + 0.02, mat(pick(['#111111', '#c0392b']))); cyl(r2, r2, hl, len, mtl(), 10); cyl(r2 * 0.6, r2, len - 0.01, len, mtl(), 10); return { len, back, w: r }; },
+  pole() { const T = R(0.6, 1.2), back0 = T * R(0.15, 0.4), len = T - back0, r = R(0.008, 0.016), bam = rnd() < 0.3; let back = back0; const m = mm(bam ? pick(['#7a8a3a', '#c8b560']) : rnd() < 0.2 ? pick(PLAST) : pick(WOOD)); cyl(r, r, -back0, len, m, 14);
+    if (bam) for (let y = -back0 + 0.12; y < len - 0.05; y += R(0.12, 0.2)) ring(r * 1.02, r * 0.18, y, m); if (rnd() < 0.3) { box(0.3, 0.07, 0.04, mat(pick(['#c8b560', '#6b4a2a'])), 0, -back0 - 0.035, 0); back += 0.07; } return { len, back, w: r }; },
+  cane() { const T = R(0.7, 0.95), back0 = R(0.08, 0.14), len = T - back0, r = R(0.008, 0.013), hr = R(0.035, 0.05), m = mm(pick(WOOD.concat(['#111111', '#9aa0a6']))); cyl(r, r, -back0, len - 0.02, m); cyl(r * 0.9, r * 1.1, len - 0.02, len, mat('#222222'), 12); hook(hr, r, -back0, m); return { len, back: back0 + hr, w: r }; },
+  club() { const T = R(0.5, 0.85), back = T * R(0.1, 0.2), len = T - back, rh = R(0.012, 0.016), rt = R(0.028, 0.04), m = mm(pick(WOOD.concat(['#9aa0a6', '#111111']))); cyl(rt, rh, -back, len - rt * 0.4, m); ball(rt, m, len - rt * 0.4, 0.4); cyl(rh * 1.5, rh * 1.5, -back, -back + 0.01, m); return { len, back, w: rt }; },
+  flashlight() { const T = R(0.12, 0.22), back = T * R(0.3, 0.4), r = R(0.014, 0.024), len = T - back; cyl(r, r, -back, len - 0.03, mm(pick(['#111111', '#c0392b', '#2e86de', '#f1c40f', '#8a8f94']))); cyl(r * 1.5, r, len - 0.03, len, mtl()); cyl(r * 1.35, r * 1.35, len - 0.001, len + 0.002, mat('#fffbd0', { emissive: 0x555533 })); box(0.008, 0.015, 0.005, mat('#222222'), 0, 0.03, r); return { len: len + 0.002, back, w: r * 1.5 }; },
+  umbrella() { const T = R(0.6, 0.9), back0 = R(0.05, 0.1), len = T - back0, rf = R(0.02, 0.035), hr = R(0.025, 0.035), fa = R(0.08, 0.15); cyl(0.003, 0.003, -back0, len, mtl(), 8); cyl(rf * 0.25, rf, fa, len - 0.06, mm(rnd() < 0.5 ? pick(['#111111', '#1b2a4a', '#c0392b', '#2e86de']) : hsl()), 14); cyl(0.003, 0.004, len - 0.06, len, mtl(), 8); cyl(rf * 0.6, rf * 0.6, -back0, 0.05, mat('#222222'), 12); hook(hr, 0.007, -back0, mat('#222222')); return { len, back: back0 + hr, w: rf }; },
+};
+const KINDS = ['pen', 'pen', 'pencap', 'marker', 'pencil', 'chopstick', 'skewer', 'branch', 'branch', 'drumstick', 'baton', 'wand', 'wand', 'wand', 'ruler', 'spoon', 'brush', 'toothbrush', 'screwdriver', 'pole', 'pole', 'cane', 'club', 'flashlight', 'umbrella'];
+function clearObj() { for (const d of own) d.dispose(); own = []; main = []; obj.clear(); }
+function makeObj(kind) { clearObj(); const o = K[kind](); o.kind = kind; o.main = main; return o; }
+// 外部 GLB 模型（train/objs/manifest.json）：已正規化（公尺、長軸 +Y、原點在握點、杖頭 (0,len,0)、後端 (0,-back,0)）
+const glbs = [];
+async function loadObjs(url) { try { const r = await fetch(url); if (!r.ok) return 0; const man = await r.json(), base = url.slice(0, url.lastIndexOf('/') + 1), ld = new GLTFLoader();
+    await Promise.all(man.map(async m => { try { const g = await ld.loadAsync(base + m.file); glbs.push({ ...m, scene: g.scene }); } catch (e) { console.log('GLB 讀取失敗', m.file, e.message); } })); } catch (e) { return 0; } return glbs.length; }
+function makeGlb() { clearObj(); const m = pick(glbs), s = m.scene.clone(true); obj.add(s);
+  s.traverse(o => { if (o.isMesh) { o.material = Array.isArray(o.material) ? o.material.map(x => x.clone()) : o.material.clone(); (Array.isArray(o.material) ? o.material : [o.material]).forEach(x => { own.push(x); main.push(x); }); o.frustumCulled = false; } });
+  return { len: m.len, back: m.back, w: (m.width || 0.01) / 2, kind: 'glb:' + (m.name || m.file), main }; }
+
+/* ── 握法：決定手指怎麼彎、物品從哪裡穿過、往哪個方向 ── */
+const GRIPS = {
+  // 握拳（拿劍）：物品橫穿拳頭，杖尖從拇指那側（食指側，-z）出去
+  sword: rnd => ({ curls: [[1.45, 1.6, 1.0], [1.45, 1.6, 1.0], [1.45, 1.6, 1.0], [1.45, 1.6, 1.0]].map(c => c.map(a => a * (0.92 + rnd() * 0.1))), thumb: 0.7,
+    place: () => ({ c: hole(), dir: v3(rnd() * 0.3 - 0.15, 0.25 - rnd() * 0.5, -1) }) }),
+  // 反手（像拿冰鑿、刀子往下刺）：杖尖從小指那側出去
+  reverse: rnd => ({ curls: Array(4).fill([1.45, 1.6, 1.0]), thumb: 0.7, place: () => ({ c: hole(), dir: v3(rnd() * 0.3 - 0.15, 0.25 - rnd() * 0.5, 1) }) }),
+  // 拿菜刀：握拳但食指伸直壓在物品側邊，物品往前斜
+  knife: rnd => ({ curls: [[0.35, 0.25, 0.1], [1.45, 1.6, 1.0], [1.45, 1.6, 1.0], [1.45, 1.6, 1.0]], thumb: 0.5,
+    place: () => ({ c: hole(1), dir: v3(0, -0.5 - rnd() * 0.4, -1) }) }),
+  // 握筆：拇指、食指、中指捏住，物品沿著食指方向往前伸出去，後端靠在虎口
+  pen: rnd => ({ curls: [[0.55, 0.45, 0.2], [0.75, 0.7, 0.35], [1.3, 1.5, 1.0], [1.4, 1.5, 1.0]], thumb: 0.35,
+    place: () => { const a = P('index-finger-phalanx-distal'), b = P('thumb-phalanx-distal'), c = a.clone().add(b).multiplyScalar(0.5);
+      const d = P('index-finger-tip').sub(P('index-finger-phalanx-proximal')).normalize().add(v3(0, 0, -0.35)).add(v3(0.2, 0, 0)); return { c, dir: d }; } }),
+  // 食指延伸握（產生器加的）：三指握拳、食指伸直貼著物品，物品順著食指往前
+  point: rnd => ({ curls: [[0.12, 0.08, 0.04], [1.45, 1.6, 1.0], [1.45, 1.6, 1.0], [1.45, 1.6, 1.0]].map(c => c.map(a => a * (0.85 + rnd() * 0.2))), thumb: 0.5 + rnd() * 0.3,
+    place: () => { const c = hole(1); return { c, dir: P('index-finger-tip').sub(P('index-finger-phalanx-proximal')).normalize().add(v3(0.1 * (rnd() - 0.5), 0.1 * (rnd() - 0.5), 0.1 * (rnd() - 0.5))) }; } }),
+  // 指揮棒：用指尖輕輕拿著，物品順著手指往前
+  baton: rnd => ({ curls: [[0.4, 0.4, 0.2], [0.5, 0.6, 0.3], [0.8, 0.9, 0.5], [0.9, 1.0, 0.6]], thumb: 0.45,
+    place: () => { const c = P('index-finger-phalanx-intermediate').add(P('thumb-tip')).multiplyScalar(0.5); return { c, dir: P('middle-finger-tip').sub(P('middle-finger-phalanx-proximal')).normalize().add(v3(0.15, 0, -0.2)) }; } }),
+  // ── 以下是其他姿勢（各握法可帶 slide：握在棍子全長的比例範圍；palm：手心朝下、杖橫放）。座標：x＝手背(+)／手心(-)，y＝手腕(+)／指尖(-)，z＝食指側(-)／小指側(+) ──
+  // 鬆握：手指半開，棍子擱在半握的手裡（穿過指根與指節中間）
+  loose: rnd => ({ curls: Array(4).fill(0).map(() => [0.5 + rnd() * 0.5, 0.5 + rnd() * 0.5, 0.3 + rnd() * 0.4]), thumb: 0.3 + rnd() * 0.3,
+    place: () => ({ c: hole(), dir: v3(rnd() * 0.5 - 0.25, rnd() * 0.5 - 0.25, rnd() < 0.5 ? -1 : 1) }) }),
+  // 捏後端：拇指＋食指捏住棍子的後端，棍子從指尖往外伸，其他手指放鬆
+  pinch_end: rnd => ({ curls: [[0.9, 1.2, 0], [0.5, 0.5, 0.3], [0.6, 0.6, 0.3], [0.7, 0.7, 0.4]], thumb: [0, 0.2, 0.2], trot: 1.1, slide: [0, 0.1],
+    place: () => ({ c: P('index-finger-tip').add(P('thumb-tip')).multiplyScalar(0.5), dir: v3(rnd() * 0.6 - 0.3, -1, rnd() * 0.9 - 0.7) }) }),
+  // 夾在指縫：像夾香菸，棍子夾在食指與中指（或中指與無名指）之間，橫過手指
+  between_fingers: rnd => { const v = rnd() < 0.5, a = v ? 'index' : 'middle', b = v ? 'middle' : 'ring';
+    return { curls: Array(4).fill(0).map(() => [0.4 + rnd() * 0.5, 0.7 + rnd() * 0.5, 0.3 + rnd() * 0.3]), thumb: 0.3 + rnd() * 0.3,
+      place: () => ({ c: P(a + '-finger-phalanx-intermediate').add(P(b + '-finger-phalanx-intermediate')).multiplyScalar(0.5), dir: v3(rnd() * 0.6 - 0.3, -0.2 - rnd() * 0.6, -1) }) }; },
+  // 拇指壓在上面：握拳、拇指伸直沿著棍子頂端壓住（像握刀、劍時拇指壓著）
+  thumb_on_top: rnd => ({ curls: Array(4).fill([1.45, 1.6, 1.0]).map(c => c.map(a => a * (0.9 + rnd() * 0.1))), thumb: [0.1, 0.1, 0.05],
+    place: () => ({ c: hole(), dir: P('thumb-tip').sub(P('thumb-metacarpal')).normalize().add(v3(0.2 * (rnd() - 0.5), 0.2 * (rnd() - 0.5), 0)) }) }),
+  // 手心攤平：手近乎伸直，棍子橫躺在手心，拇指壓住
+  open_palm: rnd => ({ curls: Array(4).fill(0).map(() => [0.1 + rnd() * 0.3, 0.1 + rnd() * 0.3, 0.05 + rnd() * 0.2]), thumb: [0.2, 0.4, 0.3], trot: 0.6,
+    place: () => ({ c: P('middle-finger-metacarpal').add(P('middle-finger-phalanx-proximal')).multiplyScalar(0.5).add(v3(-0.02, 0, 0)), dir: v3(0, rnd() * 0.8 - 0.4, rnd() < 0.5 ? -1 : 1) }) }),
+  // 筷子／寫字變形：棍子擱在無名指上，拇指、食指、中指的指尖捏住
+  chop: rnd => ({ curls: [[0.9, 1.0, 0.2], [1.0, 1.1, 0.3], [0.5, 0.3, 0.1], [0.6, 0.5, 0.2]], thumb: [0, 0.3, 0.4], trot: 1.0,
+    place: () => { const c = P('thumb-tip').add(P('index-finger-tip')).add(P('middle-finger-tip')).multiplyScalar(1 / 3); return { c, dir: P('ring-finger-tip').sub(c) }; } }),
+  // 手心朝下橫握（拿棒子）：拇指繞過去，杖橫放（朝向由 palm 處理）
+  overhand_horizontal: rnd => ({ palm: true, curls: Array(4).fill([1.35, 1.5, 0.9]), thumb: [0.3, 0.6, 0.4], trot: 0.8,
+    place: () => ({ c: hole(), dir: v3(rnd() * 0.2 - 0.1, rnd() * 0.2 - 0.1, rnd() < 0.5 ? -1 : 1) }) }),
+  // 兩指尖：只用拇指與中指的指尖在棍子中段夾住
+  two_finger_tip: rnd => ({ curls: [[0.5, 0.5, 0.3], [1.2, 1.2, 0], [0.6, 0.6, 0.3], [0.6, 0.6, 0.3]], thumb: [0, 0.4, 0.8], trot: 1.0, slide: [0.4, 0.6],
+    place: () => ({ c: P('thumb-tip').add(P('middle-finger-tip')).multiplyScalar(0.5), dir: v3(rnd() * 0.8 - 0.4, -1, rnd() * 0.8 - 0.4) }) }),
+};
+// 拳頭的洞：四指（或只有中、無名、小指）指根關節和彎回來的指節的中點
+function hole(skipIndex) { const c = v3(0, 0, 0); let n = 0; for (const f of FINGERS.slice(skipIndex ? 1 : 0)) { c.add(P(f + '-phalanx-proximal')).add(P(f + '-phalanx-distal')); n += 2; } return c.multiplyScalar(1 / n); }
+
+// MediaPipe 的 21 個關節點 ← 3D 手的骨頭
+const LM = ['wrist', 'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'].concat(...FINGERS.map(FN));
+
+const HHS = 'https://thortsui.github.io/Hand-have-sword/assets/';
+const BGS = ['forest/bark_diff.jpg', 'forest/ground_diff.jpg', 'forest/path_diff.jpg', 'forest/planks_diff.jpg', 'forest/rock_diff.jpg', 'forest/trunk_diff.jpg', 'forest/wall_diff.jpg',
+  'concept/ref-lowpoly-souls-scene.jpg', 'concept/ref-monster-lineup.jpg', 'concept/shadow-knight.jpg', 'concept/heal-fairy.jpg', 'concept/mirror-golem.jpg', 'concept/zombie-mole.jpg', 'concept/fire-lizard.jpg'].map(x => HHS + x);
+const SKINS = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac', '#d9a27e'];
+const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.3, 16), null); arm.visible = false; holder.add(arm);
+const OPT = {};   // 除錯用：OPT.grip 指定握法、OPT.kind 指定物品、OPT.clean 近距離乾淨畫面、OPT.full 指定朝向、OPT.slide 指定滑動位置
+let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, R = (a, b) => a + rnd() * (b - a), pick = a => a[(rnd() * a.length) | 0];
+
+/* ───── 產生訓練資料：一張一張隨機擺 ───── */
+const OUT = document.createElement('canvas'); OUT.width = W; OUT.height = H; const ox = OUT.getContext('2d');
+const BGC = document.createElement('canvas'); BGC.width = W; BGC.height = H; const bx = BGC.getContext('2d');
+const TMP = document.createElement('canvas'); TMP.width = W; TMP.height = H; const tx = TMP.getContext('2d');
+const bgImgs = []; let skinMesh = null;
+async function loadBgs(urls) { await ready; holder.traverse(o => { if (o.isMesh && o.material === skinMat) skinMesh = o; });
+  await Promise.all(urls.map(u => new Promise(r => { const im = new Image(); im.onload = () => { bgImgs.push(im); r(); }; im.onerror = r; im.src = u; }))); return bgImgs.length; }
+const P2 = wv => { const p = wv.clone().project(cam); return [(p.x + 1) / 2 * W, (1 - p.y) / 2 * H, p.z]; };
+const hsl = () => `hsl(${R(0, 360) | 0},${R(0, 70) | 0}%,${R(10, 90) | 0}%)`;
+function drawBg() {
+  if (bgImgs.length && rnd() < 0.85) { const im = pick(bgImgs), cw = R(0.12, 0.35) * im.width, ch = cw * 3 / 4, sx = R(0, im.width - cw), sy = R(im.height * 0.25, im.height * 0.75 - ch);
+    bx.filter = `brightness(${R(0.5, 1.4)}) contrast(${R(0.7, 1.3)}) saturate(${R(0.5, 1.3)}) blur(${rnd() < 0.3 ? R(0, 1.5) : 0}px)`; bx.drawImage(im, sx, sy, cw, ch, 0, 0, W, H); bx.filter = 'none'; }
+  else { const g = bx.createLinearGradient(0, 0, R(0, W), H); g.addColorStop(0, hsl()); g.addColorStop(1, hsl()); bx.fillStyle = g; bx.fillRect(0, 0, W, H); }
+  // 干擾：背景裡的直線（門框、桌邊、櫃子、電線）
+  const nl = (rnd() * 5) | 0; for (let i = 0; i < nl; i++) { bx.strokeStyle = hsl(); bx.lineWidth = R(1, 9); bx.beginPath(); const a = R(0, Math.PI), cx = R(0, W), cy = R(0, H), l = R(60, 400);
+    bx.moveTo(cx - Math.cos(a) * l, cy - Math.sin(a) * l); bx.lineTo(cx + Math.cos(a) * l, cy + Math.sin(a) * l); bx.stroke(); }
+  // 干擾：玩家的身體、臉（大塊衣服顏色、膚色橢圓）
+  if (rnd() < 0.5) { bx.fillStyle = hsl(); const cx = R(0, W); bx.beginPath(); bx.ellipse(cx, H * R(0.8, 1.2), R(60, 140), R(80, 160), 0, 0, 7); bx.fill();
+    if (rnd() < 0.7) { bx.fillStyle = pick(SKINS); bx.beginPath(); bx.ellipse(cx + R(-20, 20), H * R(0.2, 0.5), R(25, 45), R(32, 55), 0, 0, 7); bx.fill(); } }
+}
+// 一張：回傳 { url: JPG, lab: YOLO 標註（類別 框 兩點：握的地方、杖頭） }
+async function gen(k) {
+  let h = Math.imul(k + 1, 0x9e3779b1) >>> 0; h ^= h >>> 16; h = Math.imul(h, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 16)) >>> 0; seed = h % 2147483646 + 1; await ready;   // 每張的亂數種子打散
+  const r0 = rnd(), kind = r0 < 0.22 ? 'empty' : r0 < 0.27 ? 'loose' : 'held';   // 空手（沒東西）、棍子沒拿在手上、拿著
+  const gn = OPT.grip || pick(Object.keys(GRIPS)), G = GRIPS[gn](rnd);
+  // 隨便握（sloppy）：每個關節的彎曲角加雜訊（±0.25、不小於 0）、拇指雜訊 ±0.3、四指隨機張開
+  G.curls = G.curls.map(c => c.map(a => Math.max(0, a + R(-0.25, 0.25)))); G.thumb = Array.isArray(G.thumb) ? G.thumb.map(a => Math.max(0, a + R(-0.3, 0.3))) : Math.max(0, G.thumb + R(-0.3, 0.3));
+  const splay = [0, 1, 2, 3].map(() => R(-0.15, 0.15));
+  if (kind === 'empty' && rnd() < 0.5) pose([0, 1, 2, 3].map(() => [R(0, 1.5), R(0, 1.6), R(0, 1)]), R(0, 0.8), splay); else pose(G.curls, G.thumb, splay, G.trot && G.trot + R(-0.12, 0.12));   // G.trot：拇指對掌角度（繞掌根轉，讓拇指尖碰得到其他指尖）
+  const useG = !OPT.kind && glbs.length && rnd() < 0.4, O = useG ? makeGlb() : makeObj(OPT.kind || pick(KINDS)), tot = O.len + O.back, ls = tot > 0.5 ? R(0.8, 1.3) : R(0.7, 1.6); obj.scale.set(R(0.7, 1.6), ls, R(0.7, 1.6));
+  if (rnd() < (useG ? 0.25 : 0.35)) { const c = rnd() < 0.8 ? pick(PLAST.concat(WOOD)) : hsl(); O.main.forEach(m => { m.color.set(c); if (useG) m.map = null; m.needsUpdate = true; }); }   // 有時整個本體換色，其他零件（金屬、握把）保留
+  const pl = G.place(); pl.dir.normalize(); pl.dir.applyAxisAngle(v3(R(-1, 1), R(-1, 1), R(-1, 1)).cross(pl.dir).normalize(), R(0, 0.44));   // 物品方向偏離標準方向最多約 25°
+  obj.position.copy(pl.c); obj.quaternion.setFromUnitVectors(v3(0, 1, 0), pl.dir);
+  obj.visible = kind !== 'empty'; if (skinMesh) skinMesh.visible = kind !== 'loose';
+  skinMat.color.set(pick(SKINS)).multiplyScalar(R(0.8, 1.15)); arm.material = skinMat; arm.visible = kind !== 'loose' && rnd() < 0.6;
+  const asy = R(1, 2.2); arm.scale.set(1, asy, 1); arm.position.copy(P('wrist')).add(v3(0, 0.15 * asy, 0));   // 前臂隨機加長，通常延伸到畫面外
+  amb.intensity = R(0.4, 1.6); sun.intensity = R(0.5, 2.5); sun.position.set(R(-1, 1), R(-0.3, 1), R(0.2, 1));
+  const q1 = new THREE.Quaternion().setFromUnitVectors(pl.dir, v3(0, 1, 0)), wd = v3(0, 1, 0).applyQuaternion(q1); wd.y = 0;
+  const q0 = (wd.lengthSq() > 1e-4 ? new THREE.Quaternion().setFromAxisAngle(v3(0, 1, 0), Math.atan2(wd.x, wd.z) - Math.PI) : new THREE.Quaternion()).multiply(q1);
+  const z = OPT.clean ? -(OPT.z || 0.3) : -R(0.22, 0.8), e0 = [R(-1.2, 1.2), R(-1.6, 1.6), R(-Math.PI, Math.PI)];
+  // 手的朝向：約 60% 用原本的（杖頭朝上、手腕在後）加隨機歐拉角，約 40% 用完全隨機的 3D 旋轉（均勻四元數）：手心／手背／手腕／指尖正對鏡頭、倒立都有
+  const pd = G.palm && rnd() < 0.7 && OPT.full == null, full = OPT.full != null ? OPT.full : rnd() < 0.4, u1 = rnd(), u2 = rnd() * 2 * Math.PI, u3 = rnd() * 2 * Math.PI, qR = new THREE.Quaternion(Math.sqrt(1 - u1) * Math.sin(u2), Math.sqrt(1 - u1) * Math.cos(u2), Math.sqrt(u1) * Math.sin(u3), Math.sqrt(u1) * Math.cos(u3));
+  // 手心朝下、杖橫放（overhand_horizontal）：把手心法線(-x)轉向世界下方、杖方向轉向世界左右，再加小角度擾動
+  const mk = (a, b) => { const c = a.clone().cross(b).normalize(); return new THREE.Matrix4().makeBasis(a, c.clone().cross(a), c); };
+  const qb = OPT.eu ? q0 : pd ? new THREE.Quaternion().setFromRotationMatrix(mk(v3(0, -1, 0), v3(rnd() < 0.5 ? 1 : -1, R(-0.3, 0.3), R(-0.3, 0.3))).multiply(mk(v3(-1, 0, 0), pl.dir).transpose())) : full ? qR : q0, eu = OPT.eu || (pd ? [R(-0.4, 0.4), R(-0.4, 0.4), R(-0.4, 0.4)] : full ? [0, 0, 0] : e0);
+  // 拳心（握的地方）落在畫面裡：先選畫面位置再反推
+  const sx = R(-0.85, 0.85) * (OPT.clean ? 0.2 : 1), sy = R(-0.85, 0.85) * (OPT.clean ? 0.2 : 1), th = Math.tan(cam.fov * Math.PI / 360), p0 = v3(sx * th * cam.aspect * -z, sy * th * -z, z);
+  // 揮動（動態模糊）：曝光時間內的移動、轉動
+  const blur = rnd() < 0.55 && !OPT.clean, nS = blur ? 7 : 1, mv = v3(R(-1, 1), R(-1, 1), R(-0.3, 0.3)).multiplyScalar(blur ? R(0, 0.06) : 0), rv = [R(-1, 1), R(-1, 1), R(-1, 1)].map(v => v * (blur ? R(0, 0.35) : 0));
+  const tipL = O.tip ? O.tip.clone() : v3(0, O.len, 0), backL = O.backp ? O.backp.clone() : v3(0, -O.back, 0); let lab = null;
+  // 握在棍子的不同位置：棍子沿自己的 Y 軸滑動，手握住的點（原點、拳心標註）落在後端(f=0)到約 65% 全長(f=0.65)之間（各握法可用 slide 指定範圍）；杖頭／後端座標跟著平移
+  { const sl = pl.slide || [0.02, 0.65], f = OPT.slide != null ? OPT.slide : rnd() < 0.3 ? null : R(sl[0], sl[1]), dy = f == null ? 0 : -O.back + f * (O.len + O.back); obj.children.forEach(c => c.position.y -= dy); tipL.y -= dy; backL.y -= dy; }
+  drawBg(); ox.clearRect(0, 0, W, H);
+  for (let i = 0; i < nS; i++) { const u = nS > 1 ? i / (nS - 1) - 0.5 : 0;
+    holder.quaternion.copy(new THREE.Quaternion().setFromEuler(new THREE.Euler(eu[0] + rv[0] * u, eu[1] + rv[1] * u, eu[2] + rv[2] * u, 'ZYX')).multiply(qb));
+    holder.position.set(0, 0, 0); holder.updateMatrixWorld(true);
+    const off = p0.clone().sub(obj.localToWorld(v3(0, 0, 0))); holder.position.copy(off.add(mv.clone().multiplyScalar(u))); holder.updateMatrixWorld(true); obj.updateMatrixWorld(true);
+    R_.render(scene, cam);
+    tx.drawImage(BGC, 0, 0); tx.drawImage(cv, 0, 0); ox.globalAlpha = 1 / (i + 1); ox.drawImage(TMP, 0, 0); ox.globalAlpha = 1;
+    if (i === (nS - 1) >> 1 && kind === 'held') {
+      const F = P2(obj.localToWorld(v3(0, 0, 0))), T = P2(obj.localToWorld(tipL.clone())), B = P2(obj.localToWorld(backL.clone()));
+      const pts = [F, T, B].concat(LM.map(n => P2(holder.localToWorld(P(n)))));
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+      const pad = 0.05 * Math.max(x1 - x0, y1 - y0); x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W, x1 + pad); y1 = Math.min(H, y1 + pad);
+      const kp = p => p[0] >= 0 && p[0] < W && p[1] >= 0 && p[1] < H ? `${(p[0] / W).toFixed(5)} ${(p[1] / H).toFixed(5)} 2` : '0 0 0';
+      // 看得出來才標：杖頭伸出拳心至少 0.7 個手掌長、畫面上至少 1 像素粗；看不出來的（太細、正對鏡頭、藏在手後）這張不要，免得模型學會「沒看到也說有」
+      const Wr = P2(holder.localToWorld(P('wrist'))), Mc = P2(holder.localToWorld(P('middle-finger-phalanx-proximal'))), hsz = Math.hypot(Wr[0] - Mc[0], Wr[1] - Mc[1]);
+      const thick = 2 * O.w * obj.scale.x * (H / 2 / Math.tan(cam.fov * Math.PI / 360)) / Math.max(0.05, -obj.localToWorld(v3(0, 0, 0)).z);
+      if (Math.hypot(T[0] - F[0], T[1] - F[1]) < hsz * 0.7 || thick < 1) { lab = 'skip'; } else
+      if (x1 - x0 > 4 && y1 - y0 > 4 && F[0] >= 0 && F[0] < W && F[1] >= 0 && F[1] < H)
+        lab = `0 ${((x0 + x1) / 2 / W).toFixed(5)} ${((y0 + y1) / 2 / H).toFixed(5)} ${((x1 - x0) / W).toFixed(5)} ${((y1 - y0) / H).toFixed(5)} ${kp(F)} ${kp(T)}`; } }
+  if (kind === 'held' && (!lab || lab === 'skip')) return null;   // 拳心跑出畫面：這張不要
+  // 鏡頭雜訊
+  if (rnd() < 0.6) { const id = ox.getImageData(0, 0, W, H), d = id.data, a = R(2, 10); for (let i = 0; i < d.length; i += 4) { const n = (rnd() - 0.5) * a; d[i] += n; d[i + 1] += n; d[i + 2] += n; } ox.putImageData(id, 0, 0); }
+  return { url: OUT.toDataURL('image/jpeg', R(0.6, 0.95)), lab: lab || '', kind, grip: gn, obj: O.kind };
+}
+window.GEN = { gen, loadBgs, loadObjs, ready, OPT, GRIPS, pose, P, rest: () => rest };
+</script>
+<canvas id="o"></canvas>
+</body></html>
