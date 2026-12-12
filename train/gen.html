@@ -193,6 +193,8 @@ async function gen(k) {
   const splay = [0, 1, 2, 3].map(() => R(-0.15, 0.15));
   if (kind === 'empty' && rnd() < 0.5) pose([0, 1, 2, 3].map(() => [R(0, 1.5), R(0, 1.6), R(0, 1)]), R(0, 0.8), splay); else pose(G.curls, G.thumb, splay, G.trot && G.trot + R(-0.12, 0.12));   // G.trot：拇指對掌角度（繞掌根轉，讓拇指尖碰得到其他指尖）
   const useG = !OPT.kind && glbs.length && rnd() < 0.4, O = useG ? makeGlb() : makeObj(OPT.kind || pick(KINDS)), tot = O.len + O.back, ls = tot > 0.5 ? R(0.8, 1.3) : R(0.7, 1.6); obj.scale.set(R(0.7, 1.6), ls, R(0.7, 1.6));
+  // 手的大小：小孩到大人的手（0.65～1.35 倍），物品本身尺寸不變（整組手放大縮小，物品反向縮放回來）
+  const hs = OPT.hs || (rnd() < 0.85 ? R(0.65, 1.35) : 1); holder.scale.setScalar(hs); obj.scale.multiplyScalar(1 / hs);
   if (rnd() < (useG ? 0.25 : 0.35)) { const c = rnd() < 0.8 ? pick(PLAST.concat(WOOD)) : hsl(); O.main.forEach(m => { m.color.set(c); if (useG) m.map = null; m.needsUpdate = true; }); }   // 有時整個本體換色，其他零件（金屬、握把）保留
   const pl = G.place(); pl.dir.normalize(); pl.dir.applyAxisAngle(v3(R(-1, 1), R(-1, 1), R(-1, 1)).cross(pl.dir).normalize(), R(0, 0.44));   // 物品方向偏離標準方向最多約 25°
   obj.position.copy(pl.c); obj.quaternion.setFromUnitVectors(v3(0, 1, 0), pl.dir);
@@ -230,7 +232,7 @@ async function gen(k) {
       const kp = p => p[0] >= 0 && p[0] < W && p[1] >= 0 && p[1] < H ? `${(p[0] / W).toFixed(5)} ${(p[1] / H).toFixed(5)} 2` : '0 0 0';
       // 看得出來才標：杖頭伸出拳心至少 0.7 個手掌長、畫面上至少 1 像素粗；看不出來的（太細、正對鏡頭、藏在手後）這張不要，免得模型學會「沒看到也說有」
       const Wr = P2(holder.localToWorld(P('wrist'))), Mc = P2(holder.localToWorld(P('middle-finger-phalanx-proximal'))), hsz = Math.hypot(Wr[0] - Mc[0], Wr[1] - Mc[1]);
-      const thick = 2 * O.w * obj.scale.x * (H / 2 / Math.tan(cam.fov * Math.PI / 360)) / Math.max(0.05, -obj.localToWorld(v3(0, 0, 0)).z);
+      const thick = 2 * O.w * obj.scale.x * holder.scale.x * (H / 2 / Math.tan(cam.fov * Math.PI / 360)) / Math.max(0.05, -obj.localToWorld(v3(0, 0, 0)).z);
       if (Math.hypot(T[0] - F[0], T[1] - F[1]) < hsz * 0.7 || thick < 1) { lab = 'skip'; } else
       if (x1 - x0 > 4 && y1 - y0 > 4 && F[0] >= 0 && F[0] < W && F[1] >= 0 && F[1] < H)
         lab = `0 ${((x0 + x1) / 2 / W).toFixed(5)} ${((y0 + y1) / 2 / H).toFixed(5)} ${((x1 - x0) / W).toFixed(5)} ${((y1 - y0) / H).toFixed(5)} ${kp(F)} ${kp(T)}`; } }

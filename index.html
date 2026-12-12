@@ -80,9 +80,9 @@ html,body{margin:0;height:100%;background:#0d0818;color:#f3e9d2;font-family:syst
   <button class="chip" id="bDebug" title="顯示找到的棍子和手的位置">顯示偵測</button>
   <button class="chip" id="bCam">切換鏡頭</button>
 </div>
-<div id="ver" title="點一下重新整理，載入最新版本">V0.9.0 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
+<div id="ver" title="點一下重新整理，載入最新版本">V0.9.1 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></div>
 <script type="module">
-const APP_VER = 'V0.9.0';   // 版本號：每次上版都要加（畫面左下角也要一起改）
+const APP_VER = 'V0.9.1';   // 版本號：每次上版都要加（畫面左下角也要一起改）
 const SIM = new URLSearchParams(location.search).has('sim');   // ?sim：不開鏡頭，給測試用（window.__sim）
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -533,7 +533,7 @@ function aiKick(now, aw, ah) {
     const out = o[aiSess.outputNames[0]], v = out.data, N = out.dims[2];   // [1, 11, N]：框 4、信心 1、拳心 xyv、杖頭 xyv
     let b = -1, bc = 0; for (let j = 0; j < N; j++) if (v[4 * N + j] > bc) { bc = v[4 * N + j]; b = j; }
     const back = (x, y) => [(x - ox) / dw * aw, (y - oy) / dh * ah];
-    aiRes = bc > (OPT.aiConf || 0.4) ? { conf: bc, base: back(v[5 * N + b], v[6 * N + b]), tip: back(v[8 * N + b], v[9 * N + b]), tv: v[10 * N + b], t: now } : { conf: bc, t: now };
+    aiRes = bc > (OPT.aiConf || 0.3) ? { conf: bc, base: back(v[5 * N + b], v[6 * N + b]), tip: back(v[8 * N + b], v[9 * N + b]), tv: v[10 * N + b], t: now } : { conf: bc, t: now };
     aiMs = aiMs * 0.8 + (performance.now() - t0) * 0.2;
   }).catch(e => console.error(e)).finally(() => { aiBusy = false; });
 }

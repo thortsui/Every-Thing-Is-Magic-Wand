@@ -9,6 +9,7 @@ fs.writeFileSync(path.join(OUT, 'data.yaml'), `path: ${OUT.split(path.sep).join(
   const br = await pw.chromium.launch({ args: process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), pg = await br.newPage();
   pg.on('pageerror', e => console.log('頁面錯誤', e.message));
   await pg.goto(`http://localhost:${PORT}/train/gen.html?w=320`);
+  if (process.env.GENOPT) await pg.evaluate(o => Object.assign(window.GEN.OPT, o), JSON.parse(process.env.GENOPT));   // 除錯：例如 GENOPT='{"hs":0.65}' 固定手的大小
   const bgs = fs.readdirSync(path.join(__dirname, 'bg')).filter(f => f.endsWith('.jpg')).map(f => '/train/bg/' + f);
   console.log('背景', await pg.evaluate(u => window.GEN.loadBgs(u), bgs));
   const mf = path.join(__dirname, 'objs', 'manifest.json');
